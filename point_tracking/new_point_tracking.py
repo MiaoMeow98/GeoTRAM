@@ -201,7 +201,10 @@ if __name__ == "__main__":
     df = pd.read_csv(args.csv_path)
     check_columns_in_df(df)
     if args.debug_mode:
-        df = df.iloc[:1]  # just running on the first sample for debugging
+        df = df[df['video_name'] == '27k-12-1-2|P1|6116|6514.mp4']
+        args.rerun = True
+        args.make_vis = True
+        # df = df.iloc[:1]  # just running on the first sample for debugging
 
     dump_name = f'cotracker3_{CLUSTER_STR}_fr_{args.num_frames_clustering}'
     if args.merge_ratio != 25 or args.num_iters != 11:  # if not default then add to dump name
@@ -216,7 +219,6 @@ if __name__ == "__main__":
     setattr(args, 'device', device)
     cotracker = torch.hub.load("facebookresearch/co-tracker", "cotracker3_offline").to(device)
     feat_extractor = feature_extract()
-
     for video_index, vid_info_row in df.iterrows():
         dataset = vid_info_row['dataset']
         video_path = vid_info_row['video_path']
