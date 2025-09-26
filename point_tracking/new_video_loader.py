@@ -10,7 +10,8 @@ from video_reader import PyVideoReader # pip install video-reader-rs
 
 def load_video_pyvideo_reader(vid_path, return_tensor=False, device=None,
                               use_float=False, num_frames=8,
-                              sample_all_frames=False, fps=None):
+                              sample_all_frames=False, fps=None,
+                              seg_start_time=None, seg_end_time=None):
     '''
     load video from file with regular interval sampling using Decord.
     Args:
@@ -21,6 +22,8 @@ def load_video_pyvideo_reader(vid_path, return_tensor=False, device=None,
         num_frames: number of frames to sample (default=8)
         sample_all_frames: if True, return all frames without subsampling
         fps: if set, load video at this frame rate
+        seg_start_time: if set, load video from this time, in seconds
+        seg_end_time: if set, load video to this time, in seconds
     Returns:
         frames: (B, T, C, H, W) numpy array or tensor, where T = num_frames
         frame_id_dict: dictionary mapping sampled frame indices to original  indices
@@ -33,13 +36,23 @@ def load_video_pyvideo_reader(vid_path, return_tensor=False, device=None,
 
     total_frames = len(vr)
     duration = float(vr.get_info()['duration'])
+    actual_fps = float(vr.get_info()['fps'])
+    if seg_start_time is not None and seg_end_time is not None:
+        duration = seg_end_time - seg_start_time
+        total_frames = int(duration * actual_fps)
+        seg_start_frame = int(seg_start_time * actual_fps)
+        seg_end_frame = int(seg_end_time * actual_fps)
+    else:
+        seg_start_frame = 0
+        seg_end_frame = total_frames - 1
+
 
     if fps is not None:
         # Calculate frame indices based on desired fps
         total_frames_to_take = int(duration * fps)
-        frame_indices = np.linspace(0, total_frames-1, total_frames_to_take, dtype=int)
+        frame_indices = np.linspace(seg_start_frame, seg_end_frame, total_frames_to_take, dtype=int)
     else:
-        frame_indices = list(range(total_frames))
+        frame_indices = list(range(seg_start_frame, seg_end_frame + 1)) # inclusive
     if not sample_all_frames:
         # Ensure num_frames does not exceed available frames
         available_frames = len(frame_indices)
