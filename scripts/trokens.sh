@@ -1,7 +1,7 @@
 export CONFIG_TO_USE=$1
 export NUM_GPUS=1
 export NUM_WORKERS=32
-export MASTER_PORT=$(cat /dev/urandom | tr -dc '0-9' | fold -w 4 | head -n 1) 
+export MASTER_PORT=$(shuf -i 10000-60000 -n 1) 
 export N_WAY=5
 export K_SHOT=1
 export NUM_POINTS_TO_SAMPLE=256
@@ -16,7 +16,7 @@ else
 	export DATASET=$CONFIG_TO_USE
 fi
 export OUTPUT_DIR=$BASE_OUTPUT_DIR/$CONFIG_TO_USE/$EXP_NAME/$SECONDAY_EXP_NAME
-export DATA_DIR=/scratch1/pulkit/$DATASET
+export DATA_DIR=/home/s2913879/mml-project/video-fsar-data/$DATASET
 
 mkdir -p $OUTPUT_DIR
 
