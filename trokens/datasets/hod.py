@@ -295,7 +295,9 @@ def get_orientation_hist(points, num_bins, delta=1, preserve_temporal=False):
     Returns:
         final_hist: Histogram of oriented displacements (N, num_bins)
     """
-
+    print("In get_orientation_hist")
+    print("min: ", np.min(points))
+    print("max: ", np.max(points))
     disp = disp_wth_delta(points, delta)
     magnitude = np.linalg.norm(disp, axis=-1)
     angle = np.arctan2(disp[:, :,1], disp[:, :,0]) / np.pi

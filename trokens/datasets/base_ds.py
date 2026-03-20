@@ -254,7 +254,9 @@ class BaseDataset(torch.utils.data.Dataset):
         div_factor = torch.tensor([max_x, max_y]).view(1, 1, 2)
         pred_tracks = pred_tracks / div_factor
         pred_tracks = (pred_tracks - 0.5)/ 0.5
-
+        print("In BaseDataset")
+        print("min: ", torch.min(pred_tracks))
+        print("max: ", torch.max(pred_tracks))
         # Selecting the points for the current clip
         pt_to_take = pred_tracks[index_select].float()
         pred_visibility = pred_visibility[index_select]
