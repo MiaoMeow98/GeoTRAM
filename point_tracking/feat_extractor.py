@@ -6,21 +6,25 @@ from torchvision import transforms
 from einops import rearrange
 from clustering import TorchKMeansVectorizedCluster
 
+
 class feature_extract(nn.Module):
     def __init__(self):
         super().__init__()
         # Currently dinov2 ase is hard coded
-        #TODO: Pass it using argparse.
-        self.dinov2 = torch.hub.load('facebookresearch/dinov2', 'dinov2_vitb14')
-        self.device = torch.device("cuda" if torch.cuda.is_available()
-                                   else "mps" if torch.backends.mps.is_available()
-                                   else "cpu")
+        # TODO: Pass it using argparse.
+        self.dinov2 = torch.hub.load(
+            "facebookresearch/dinov2", "dinov2_vitb14"
+        )
+        self.device = torch.device(
+            "cuda"
+            if torch.cuda.is_available()
+            else "mps" if torch.backends.mps.is_available() else "cpu"
+        )
         self.dinov2.to(self.device)
         self.dinov2.eval()
 
-
     @torch.no_grad()
-    def forward(self, frames, model_type='dino'):
+    def forward(self, frames, model_type="dino"):
         """
         Args:
             frames: numpy array of shape (bs, num_frames, height, width, channel).
@@ -28,14 +32,17 @@ class feature_extract(nn.Module):
         """
         batch_size, num_frames, _, _, _ = frames.shape
 
-        if model_type == 'dino':
+        if model_type == "dino":
             # DINO preprocessing
-            transform = transforms.Compose([
-                transforms.Resize((224, 224)),
-                transforms.ToTensor(),
-                transforms.Normalize(mean=[0.485, 0.456, 0.406],
-                                  std=[0.229, 0.224, 0.225])
-            ])
+            transform = transforms.Compose(
+                [
+                    transforms.Resize((224, 224)),
+                    transforms.ToTensor(),
+                    transforms.Normalize(
+                        mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
+                    ),
+                ]
+            )
 
             # Process all frames
             processed_frames = []
@@ -50,20 +57,29 @@ class feature_extract(nn.Module):
             x = x.to(self.device)
 
             # Get features
-            feat = self.dinov2.forward_features(x)['x_norm_patchtokens']
+            feat = self.dinov2.forward_features(x)["x_norm_patchtokens"]
 
         else:
             raise ValueError(f"Invalid model type: {model_type}")
 
         # Reshape features
-        feat = rearrange(feat, '(b t) p d -> b t p d', b=batch_size, t=num_frames)
+        feat = rearrange(
+            feat, "(b t) p d -> b t p d", b=batch_size, t=num_frames
+        )
         patch_size = int(feat.shape[2] ** 0.5)
-        feat = rearrange(feat, 'b t (p q) d -> b t p q d', p=patch_size)
+        feat = rearrange(feat, "b t (p q) d -> b t p q d", p=patch_size)
 
         return feat
 
-    def cluster_features(self, feat, method='dbscan', n_clusters=8,
-                         prev_centers=None, global_clustering=False, use_torch=False):
+    def cluster_features(
+        self,
+        feat,
+        method="dbscan",
+        n_clusters=8,
+        prev_centers=None,
+        global_clustering=False,
+        use_torch=False,
+    ):
         """
         Args:
             feat: Features to cluster
@@ -90,27 +106,37 @@ class feature_extract(nn.Module):
             else:
                 feat_2d = feat.reshape(n_patches, -1).cpu().numpy()
 
-        if method == 'dbscan':
+        if method == "dbscan":
             from sklearn.cluster import DBSCAN
+
             clustering = DBSCAN(eps=0.5, min_samples=5).fit(feat_2d)
             labels = clustering.labels_
             centers = None
-        elif method == 'kmeans':
+        elif method == "kmeans":
             if use_torch:
-                #print('verbose...usetorchkmeans')
+                # print('verbose...usetorchkmeans')
                 device = feat_2d.device
-                clustering = TorchKMeansVectorizedCluster(n_clusters=n_clusters)
+                clustering = TorchKMeansVectorizedCluster(
+                    n_clusters=n_clusters
+                )
                 if prev_centers is not None:
                     prev_centers = torch.tensor(prev_centers).to(device)
-                labels, centers = clustering(feat_2d, prev_centers=prev_centers)
+                labels, centers = clustering(
+                    feat_2d, prev_centers=prev_centers
+                )
                 labels = labels.cpu().numpy()
                 centers = centers.cpu().numpy()
 
             else:
                 from sklearn.cluster import KMeans
+
                 if prev_centers is not None:
-                    clustering = KMeans(n_clusters=n_clusters, random_state=42,
-                                            init=prev_centers, n_init=1)
+                    clustering = KMeans(
+                        n_clusters=n_clusters,
+                        random_state=42,
+                        init=prev_centers,
+                        n_init=1,
+                    )
                 else:
                     clustering = KMeans(n_clusters=n_clusters, random_state=42)
 
