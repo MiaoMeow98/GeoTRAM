@@ -136,10 +136,10 @@ class DepthWrapper:
 
         Returns:
             depths (torch.Tensor): Depth maps of shape [T, H, W]
-            metadata (dict): Metadata from inference (e.g., scale, shift info)
+            actual_fps (int): The actual target FPS used for inference
         """
         with torch.no_grad():
-            depths, metadata = self.video_depth_anything.infer_video_depth(
+            depths, actual_fps = self.video_depth_anything.infer_video_depth(
                 frames,
                 target_fps,
                 input_size=self.input_size,
@@ -147,7 +147,7 @@ class DepthWrapper:
                 fp32=self.fp32,
             )
 
-        return depths, metadata
+        return depths, actual_fps
 
     def generate_depth_map_batch(self, batch_frames):
         """
@@ -158,17 +158,17 @@ class DepthWrapper:
 
         Returns:
             depths_list (list): List of depth maps, each of shape [T, H, W]
-            metadata_list (list): List of metadata dicts
+            fps_list (list): List of FPS values used for each sequence
         """
         depths_list = []
-        metadata_list = []
+        fps_list = []
 
         for frames in batch_frames:
-            depths, metadata = self.generate_depth_map(frames)
+            depths, actual_fps = self.generate_depth_map(frames)
             depths_list.append(depths)
-            metadata_list.append(metadata)
+            fps_list.append(actual_fps)
 
-        return depths_list, metadata_list
+        return depths_list, fps_list
 
     def get_config(self):
         """Return current configuration as dictionary."""
