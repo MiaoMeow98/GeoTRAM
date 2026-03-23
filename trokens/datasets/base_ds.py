@@ -280,7 +280,13 @@ class BaseDataset(torch.utils.data.Dataset):
                 hod_feat = hod_feat.unsqueeze(1).repeat(1, self.cfg.DATA.NUM_FRAMES, 1)
             metadata['hod_feat'] = hod_feat
 
-
+        # Load depth features if available (aligned to tracked points)
+        # These are pre-sampled at tracked locations for use in fusion pipelines
+        if 'depth_features' in data_loaded:
+            depth_features = data_loaded['depth_features']  # Shape: (T, N, 1)
+            # Select for current clip
+            depth_features = depth_features[index_select]  # (T, N, 1)
+            metadata['depth_features'] = depth_features
 
         metadata['pred_tracks'] = pt_to_take
         metadata['pred_visibility'] = pred_visibility
