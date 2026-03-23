@@ -21,6 +21,7 @@ from feat_extractor import feature_extract
 from get_semantic_points import get_points_from_clustering
 from new_video_loader import load_video_pyvideo_reader
 from omni_vis import vis_trail
+from depth_wrapper import DepthWrapper
 
 # set seeds
 torch.manual_seed(1234)
@@ -50,7 +51,7 @@ def check_columns_in_df(df):
             raise ValueError(f"Column {col} not found in the dataframe")
 
 
-def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
+def extract_points(args, cotracker, feat_extractor, depth_model, video_path, ds_dump_path,
                     custom_fps=None):
     """Extract points from a video and save them to a pickle file.
 
@@ -58,6 +59,7 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
         args (argparse.Namespace): Arguments
         cotracker (torch.nn.Module): Cotracker model
         feat_extractor (torch.nn.Module): Feature extractor model
+        depth_model (DepthWrapper): Depth model
         video_path (str): Path to the video
         ds_dump_path (str): Path to the directory where the pickle file will be saved
         custom_fps (int): Custom fps to use for the video if video duration > 90s
@@ -122,13 +124,31 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
     video = rearrange(video, 't c h w -> t h w c')
     pt_obj_cluster_dict = {}
 
+    # Extract depth features at tracked point locations
+    if args.debug_mode:
+        time_start = time.time()
+    
+    # Generate depth maps from video
+    depth_maps, _ = depth_model.generate_depth_map(video)  # (T, H, W)
+    
+    # Sample depth at tracked point coordinates
+    depth_tokens = depth_model.sample_depth_at_tracks(
+        depth_maps, pred_tracks, pred_visibility
+    )  # (T, N, 1)
+    
+    if args.debug_mode:
+        time_end = time.time()
+        print(f"Time taken to extract depth features: {time_end - time_start} seconds")
+
     dump_dict = {
         'pred_tracks': torch.tensor(pred_tracks).half(),
         'pred_visibility': torch.tensor(pred_visibility).bool(),
         'obj_ids': torch.tensor(cluster_ids_all_frames).long(),
         'point_queries': torch.tensor(point_queries).long(),
+        'depth_features': depth_tokens.half(),
         **pt_obj_cluster_dict
     }
+
 
     os.makedirs(os.path.dirname(feat_dump_path), exist_ok=True)
     pickle.dump(dump_dict, open(feat_dump_path, "wb"))
@@ -219,6 +239,11 @@ if __name__ == "__main__":
     setattr(args, 'device', device)
     cotracker = torch.hub.load("facebookresearch/co-tracker", "cotracker3_offline").to(device)
     feat_extractor = feature_extract()
+    # ADD THIS HERE:
+    depth_model = DepthWrapper(config_dict={
+        "encoder": "vitl", 
+        "device": device
+    })
     for video_index, vid_info_row in df.iterrows():
         dataset = vid_info_row['dataset']
         video_path = vid_info_row['video_path']
@@ -233,5 +258,5 @@ if __name__ == "__main__":
         video_uniq_id = video_path.split('/')[-1].split('.')[0]
         feat_dump_name = f'{video_uniq_id}'
         ds_dump_path = os.path.join(args.base_feat_path, dump_name, dataset)
-        extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
+        extract_points(args, cotracker, feat_extractor, depth_model, video_path, ds_dump_path,
                         custom_fps=custom_fps)
