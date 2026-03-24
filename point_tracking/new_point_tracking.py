@@ -51,7 +51,7 @@ def check_columns_in_df(df):
             raise ValueError(f"Column {col} not found in the dataframe")
 
 
-def extract_points(args, cotracker, feat_extractor, depth_model, video_path, ds_dump_path,
+def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, depth_model=None,
                     custom_fps=None):
     """Extract points from a video and save them to a pickle file.
 
@@ -59,9 +59,9 @@ def extract_points(args, cotracker, feat_extractor, depth_model, video_path, ds_
         args (argparse.Namespace): Arguments
         cotracker (torch.nn.Module): Cotracker model
         feat_extractor (torch.nn.Module): Feature extractor model
-        depth_model (DepthWrapper): Depth model
         video_path (str): Path to the video
         ds_dump_path (str): Path to the directory where the pickle file will be saved
+        depth_model (DepthWrapper): Depth model
         custom_fps (int): Custom fps to use for the video if video duration > 90s
 
     Returns:
@@ -125,16 +125,18 @@ def extract_points(args, cotracker, feat_extractor, depth_model, video_path, ds_
     pt_obj_cluster_dict = {}
 
     # Extract depth features at tracked point locations
+    depth_tokens = None
     if args.debug_mode:
         time_start = time.time()
     
-    # Generate depth maps from video
-    depth_maps, _ = depth_model.generate_depth_map(video)  # (T, H, W)
-    
-    # Sample depth at tracked point coordinates
-    depth_tokens = depth_model.sample_depth_at_tracks(
-        depth_maps, pred_tracks, pred_visibility
-    )  # (T, N, 1)
+    if args.use_depth and depth_model is not None:
+        # Generate depth maps from video
+        depth_maps, _ = depth_model.generate_depth_map(video)  # (T, H, W)
+        
+        # Sample depth at tracked point coordinates
+        depth_tokens = depth_model.sample_depth_at_tracks(
+            depth_maps, pred_tracks, pred_visibility
+        )  # (T, N, 1)
     
     if args.debug_mode:
         time_end = time.time()
@@ -145,10 +147,12 @@ def extract_points(args, cotracker, feat_extractor, depth_model, video_path, ds_
         'pred_visibility': torch.tensor(pred_visibility).bool(),
         'obj_ids': torch.tensor(cluster_ids_all_frames).long(),
         'point_queries': torch.tensor(point_queries).long(),
-        'depth_features': depth_tokens.half(),
         **pt_obj_cluster_dict
     }
-
+    
+    # Add depth features only if they were computed
+    if depth_tokens is not None:
+        dump_dict['depth_features'] = depth_tokens.half()
 
     os.makedirs(os.path.dirname(feat_dump_path), exist_ok=True)
     pickle.dump(dump_dict, open(feat_dump_path, "wb"))
@@ -205,8 +209,26 @@ if __name__ == "__main__":
 
     parser.add_argument("--make_vis", action="store_true",
                         help="Make gifs")
+    
     parser.add_argument("--rerun", action="store_true",
                         help="Rerun the point tracking")
+    parser.add_argument("--use_depth", action="store_true",
+                        help="Whether to use depth features")
+    
+    parser.add_argument("--depth_encoder", type=str, default='vitl',
+                        help="Depth model encoder (vitl, vitb, vits, etc.)")
+    
+    parser.add_argument("--depth_input_size", type=int, default=518,
+                        help="Input size for depth model")
+    
+    parser.add_argument("--depth_max_res", type=int, default=1280,
+                        help="Maximum resolution for depth model")
+    
+    parser.add_argument("--use_metric_depth", action="store_true",
+                        help="Use metric depth instead of relative")
+    
+    parser.add_argument("--depth_fp32", action="store_true",
+                        help="Use float32 for depth model (default is float16)")
 
     args = parser.parse_args()
 
@@ -239,11 +261,18 @@ if __name__ == "__main__":
     setattr(args, 'device', device)
     cotracker = torch.hub.load("facebookresearch/co-tracker", "cotracker3_offline").to(device)
     feat_extractor = feature_extract()
-    # ADD THIS HERE:
-    depth_model = DepthWrapper(config_dict={
-        "encoder": "vitl", 
-        "device": device
-    })
+    
+    # Initialize depth model if requested
+    depth_model = None
+    if args.use_depth:
+        depth_model = DepthWrapper(config_dict={
+            "encoder": args.depth_encoder,
+            "input_size": args.depth_input_size,
+            "max_res": args.depth_max_res,
+            "fp32": args.depth_fp32,
+            "is_metrics": args.use_metric_depth,
+            "device": device
+        })
     for video_index, vid_info_row in df.iterrows():
         dataset = vid_info_row['dataset']
         video_path = vid_info_row['video_path']
