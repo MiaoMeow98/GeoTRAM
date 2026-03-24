@@ -58,4 +58,12 @@ def add_custom_config(cfg):
     cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE = False
     cfg.MODEL.APPEARANCE_MODULE_DISABLE = False
 
+    # depth head config
+    cfg.MODEL.DEPTH_HEAD = CfgNode()
+    cfg.MODEL.DEPTH_HEAD.ENABLE = False
+    cfg.MODEL.DEPTH_HEAD.ENCODER = 'vitb'   # vits / vitb / vitl — matches --depth_model
+    cfg.MODEL.DEPTH_HEAD.FEATURES = 256      # internal DPT channels
+    cfg.MODEL.DEPTH_HEAD.FREEZE = True       # freeze depth head weights
+    cfg.MODEL.DEPTH_HEAD.PRETRAINED_PATH = '/home/s3644863/trokens-depth/checkpoints/dpt_depth_head.pth'  # TO be updated
+
     return cfg
