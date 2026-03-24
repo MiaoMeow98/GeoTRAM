@@ -137,6 +137,10 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, de
         depth_tokens = depth_model.sample_depth_at_tracks(
             depth_maps, pred_tracks, pred_visibility
         )  # (T, N, 1)
+        
+        # Optionally save raw depth maps
+        if args.save_depth_maps:
+            depth_maps_torch = torch.tensor(depth_maps).half()  # (T, H, W)
     
     if args.debug_mode:
         time_end = time.time()
@@ -153,6 +157,10 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, de
     # Add depth features only if they were computed
     if depth_tokens is not None:
         dump_dict['depth_features'] = depth_tokens.half()
+        
+        # Add raw depth maps if requested (memory intensive!)
+        if args.save_depth_maps and 'depth_maps_torch' in locals():
+            dump_dict['depth_maps'] = depth_maps_torch
 
     os.makedirs(os.path.dirname(feat_dump_path), exist_ok=True)
     pickle.dump(dump_dict, open(feat_dump_path, "wb"))
@@ -229,6 +237,9 @@ if __name__ == "__main__":
     
     parser.add_argument("--depth_fp32", action="store_true",
                         help="Use float32 for depth model (default is float16)")
+    
+    parser.add_argument("--save_depth_maps", action="store_true",
+                        help="Save raw depth maps to pickle file (memory intensive)")
 
     args = parser.parse_args()
 
