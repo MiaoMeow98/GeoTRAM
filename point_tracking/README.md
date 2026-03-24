@@ -58,6 +58,14 @@ The script can be run from the command line with various arguments to control th
 - `--use_connected_components`: Use connected components analysis
 - `--fps`: FPS for video processing (optional)
 
+### Depth Map Integration
+- `--use_depth`: Whether to use depth maps for point tracking
+- `--depth_model`: Depth model to use (e.g., 'vits', 'vitl', 'vitb')
+- `--depth_input_size`: Input size for depth model (default: 518)\
+- `--depth_max_res`: Max internal resolution for depth model (default: 1280)
+- `--depth_fp32`: Use float32 precision for depth model
+- `--save_depth_maps`: Whether to save raw generated depth maps
+
 ### Output and Debug
 - `--base_feat_path`: Base directory path for dumping extracted features
 - `--make_vis`: Generate visualization GIFs
@@ -93,6 +101,8 @@ The pickle files contain:
 - `pred_visibility`: Visibility mask for each point
 - `obj_ids`: Object/cluster IDs for each point
 - `point_queries`: Original query point indices
+- `depth_features` (if depth is used): Depth features corresponding to each point
+- `depth_maps` (if depth is used): Generated depth maps for each frame
 
 ## Important note
 - All datasets apart from Something Something V2 (SSV2) were extracted at 10fps. SSV2 was extracted at default fps of the videos(12fps).
