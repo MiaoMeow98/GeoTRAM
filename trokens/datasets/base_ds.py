@@ -197,6 +197,11 @@ class BaseDataset(torch.utils.data.Dataset):
 
 
         num_points = pred_tracks.shape[1]
+        # Load depth features if available (will be filtered along with points)
+        has_depth = 'depth_features' in pt_dict
+        if has_depth:
+            depth_features = torch.from_numpy(pt_dict['depth_features']).float() if isinstance(pt_dict['depth_features'], np.ndarray) else pt_dict['depth_features'].float()
+        
         if ((num_points > self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE) or
             (self.cfg.POINT_INFO.PT_FIX_SAMPLING_TRAIN) or
             (self.cfg.POINT_INFO.PT_FIX_SAMPLING_TEST)):
@@ -214,17 +219,22 @@ class BaseDataset(torch.utils.data.Dataset):
             pred_tracks_to_take = pred_tracks[:, filtered_points]
             pred_visibility_to_take = pred_visibility[:, filtered_points]
             per_point_queries_to_take = per_point_queries[filtered_points]
+            if has_depth:
+                depth_features_to_take = depth_features[:, filtered_points]
         else:
             pred_tracks_to_take = pred_tracks
             pred_visibility_to_take = pred_visibility
             per_point_queries_to_take = per_point_queries
             filtered_points = np.ones(num_points, dtype=bool)
+            if has_depth:
+                depth_features_to_take = depth_features
 
         if pred_tracks_to_take.shape[1] == self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE:
             pred_tracks = pred_tracks_to_take
             pred_visibility = pred_visibility_to_take
             per_point_queries = per_point_queries_to_take
-
+            if has_depth:
+                depth_features = depth_features_to_take
 
         else:
             # Randomly sample points from the original points if not enough points are present
@@ -243,6 +253,8 @@ class BaseDataset(torch.utils.data.Dataset):
                                         dim=1)
             per_point_queries = np.concatenate([per_point_queries_to_take,
                                                 per_point_queries[random_indices]])
+            if has_depth:
+                depth_features = torch.cat([depth_features_to_take, depth_features[:, random_indices]], dim=1)
 
         pt_query_mask = torch.ones_like(pred_visibility, dtype=torch.bool)
 
@@ -259,6 +271,11 @@ class BaseDataset(torch.utils.data.Dataset):
         pt_to_take = pred_tracks[index_select].float()
         pred_visibility = pred_visibility[index_select]
         pt_query_mask = pt_query_mask[index_select]
+        
+        # Select depth features for the current clip if available
+        if has_depth:
+            depth_features_to_use = depth_features[index_select]  # (T, N, 1)
+            metadata['depth_features'] = depth_features_to_use
 
         if self.cfg.POINT_INFO.HOD.GET_FEAT:
             if (self.cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID or
@@ -279,14 +296,6 @@ class BaseDataset(torch.utils.data.Dataset):
                 # broadcast the hod_feat to the temporal dimension
                 hod_feat = hod_feat.unsqueeze(1).repeat(1, self.cfg.DATA.NUM_FRAMES, 1)
             metadata['hod_feat'] = hod_feat
-
-        # Load depth features if available (aligned to tracked points)
-        # These are pre-sampled at tracked locations for use in fusion pipelines
-        if 'depth_features' in data_loaded:
-            depth_features = data_loaded['depth_features']  # Shape: (T, N, 1)
-            # Select for current clip
-            depth_features = depth_features[index_select]  # (T, N, 1)
-            metadata['depth_features'] = depth_features
 
         metadata['pred_tracks'] = pt_to_take
         metadata['pred_visibility'] = pred_visibility
