@@ -219,6 +219,70 @@ class Pointformer(nn.Module):
                 num_patches=self.num_patches,
             )
 
+        # Initialize depth module for trajectory-aligned depth
+        self.use_depth = cfg.MODEL.USE_DEPTH
+        if self.use_depth:
+            self._initialize_depth_module(cfg)
+
+    def _initialize_depth_module(self, cfg):
+        """Initialize depth wrapper for trajectory-aligned depth."""
+        try:
+            from point_tracking.depth_wrapper import DepthWrapper
+        except ImportError as e:
+            print(f"Warning: Failed to import depth modules: {e}")
+            self.use_depth = False
+            return
+
+        # Initialize depth wrapper
+        depth_config = {
+            "encoder": cfg.MODEL.DEPTH.get("ENCODER", "vitl"),
+            "input_size": cfg.MODEL.DEPTH.get("INPUT_SIZE", 518),
+            "max_res": cfg.MODEL.DEPTH.get("MAX_RES", 1280),
+            "fp32": cfg.MODEL.DEPTH.get("FP32", False),
+            "is_metrics": cfg.MODEL.DEPTH.get("USE_METRIC_DEPTH", False),
+            "device": "cuda" if torch.cuda.is_available() else "cpu",
+        }
+
+        self.depth_wrapper = DepthWrapper(config_dict=depth_config, use_env=False)
+        print(f"Depth module initialized for trajectory-aligned depth sampling.")
+
+    def _get_depth_maps(self, video_frames):
+        """Generate depth maps for video frames.
+        
+        Args:
+            video_frames (torch.Tensor): Video frames [B, T, C, H, W]
+            
+        Returns:
+            depths (torch.Tensor): Depth maps [B, T, H, W] or None
+        """
+        if not self.use_depth:
+            return None
+
+        # Convert frames from [-1, 1] to [0, 1] if normalized
+        frames_np = video_frames.cpu().numpy()
+        if frames_np.min() < 0:
+            frames_np = (frames_np + 1) / 2
+        frames_np = (frames_np * 255).astype(np.uint8)
+
+        # Rearrange to [B, T, H, W, C]
+        b, t, c, h, w = video_frames.shape
+        frames_np = frames_np.transpose(0, 1, 3, 4, 2)  # [B, T, H, W, C]
+
+        # Process each video separately (temporal coherence matters within video, not across batch)
+        all_depths = []
+        with torch.no_grad():
+            for i in range(b):
+                # Extract frames for this video only: [T, H, W, C]
+                video_frames_i = [frames_np[i, j] for j in range(t)]
+                # Generate depth for this video (maintains temporal coherence)
+                depths_i, _ = self.depth_wrapper.generate_depth_map(video_frames_i)
+                all_depths.append(depths_i)
+
+        # Stack depths from all videos: [B, T, H, W]
+        depths = np.stack(all_depths, axis=0)
+
+        return torch.from_numpy(depths).float().to(video_frames.device)
+
     def hook_fn(self, feat_dict, layer_name):
         """Hook function to extract features of specific layers"""
         def hook(module, input, output):
@@ -449,6 +513,39 @@ class Pointformer(nn.Module):
                 #Removing the extra added dim
                 sampled_feat = sampled_feat.squeeze(-2)
                 sampled_feat = rearrange(sampled_feat, '(b t) p d -> b t p d', t=num_frames)
+
+                # Sample trajectory-aligned depth at same tracked point coordinates
+                if self.use_depth:
+                    # Check if depth is already precomputed in metadata (from pickle)
+                    if 'depth_features' in metadata:
+                        # Use precomputed depth from pickle (Option A)
+                        sampled_depth = metadata['depth_features']  # [B, T, N, 1]
+                    else:
+                        # Compute depth on-the-fly (Option B)
+                        depths_raw = self._get_depth_maps(x)  # [B, T, H, W]
+                        if depths_raw is not None:
+                            # Reshape to [B*T, H, W] to match pred_tracks shape
+                            depths_raw = rearrange(depths_raw, 'b t h w -> (b t) h w')
+                            # Sample depth directly at tracked coordinates
+                            # depths_raw: (B*T, H, W) -> (B*T, 1, H, W) for grid_sample
+                            depths_raw_grid = depths_raw.unsqueeze(1)
+                            
+                            sampled_depth = F.grid_sample(
+                                depths_raw_grid,
+                                pred_tracks,
+                                align_corners=True,
+                                mode='bilinear',
+                            )
+                            # Reshape output to (B, T, N, 1)
+                            sampled_depth = rearrange(sampled_depth, 'b d p q -> b p q d')
+                            sampled_depth = sampled_depth.squeeze(-2)
+                            sampled_depth = rearrange(sampled_depth, '(b t) p d -> b t p d', t=num_frames)
+                        else:
+                            sampled_depth = None
+                    
+                    # Store trajectory-aligned depth in metadata for 3D operations
+                    if sampled_depth is not None:
+                        metadata['trajectory_aligned_depth'] = sampled_depth
 
             else:
                 sampled_feat = rearrange(feat_to_use, 'b t p q d -> b t (p q) d')
