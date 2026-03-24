@@ -1,3 +1,3 @@
 [submodule "vda_repo"]
 	path = vda_repo
-	url = https://github.com/DepthAnything/Video-Depth-Anything.git
+	url = https://github.com/StanislavLevendeev/Video-Depth-Anything.git
