@@ -325,7 +325,13 @@ class BaseDataset(torch.utils.data.Dataset):
                 preserve_temporal = True
             else:
                 preserve_temporal = False
-            pt_for_hod = rearrange(pt_to_take.numpy(), 't n d -> n t d')
+            pt_for_hod = rearrange(pt_to_take.numpy(), 't n d -> n t d')  # [N, T, 2]
+            # TODO: currently only using x,y for HOD, add depth as 3rd channel in the future
+            # Add depth as 3rd channel (z) if available
+            # if has_depth:
+            #     depth_for_hod = rearrange(depth_features_to_use.numpy(), 't n c -> n t c')  # [N, T, 1]
+            #     pt_for_hod = np.concatenate([pt_for_hod, depth_for_hod], axis=2)  # [N, T, 3]
+            
             hod_feat = torch.tensor(get_orientation_hist(
                                                     pt_for_hod,
                                                     self.cfg.POINT_INFO.HOD.NUM_BINS,
