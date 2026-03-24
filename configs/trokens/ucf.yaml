@@ -3,7 +3,7 @@ DEBUG: True
 NUM_GPUS: 1
 FEW_SHOT:
   N_WAY: 5
-  K_SHOT: 1  
+  K_SHOT: 1
   TRAIN_QUERY_PER_CLASS: 6
   TEST_QUERY_PER_CLASS: 1
   TRAIN_EPISODES: 100
@@ -71,7 +71,17 @@ MODEL:
   MODEL_NAME: Pointformer
   LOSS_FUNC: label_smoothing_cross_entropy
   VIT_TYPE: None
-  RESNET_TYPE: None
+  RESNET_TYPE:
+    None
+    # Depth integration configuration
+  USE_DEPTH: False # Set to True to enable depth-feature fusion
+  DEPTH:
+    # VideoDepthAnything model configuration
+    ENCODER: "vitl" # Options: "vits", "vitb", "vitl"
+    INPUT_SIZE: 518 # Input resolution for depth model
+    MAX_RES: 1280 # Maximum resolution
+    FP32: False # Use FP32 for depth computation (higher precision, slower)
+    USE_METRIC_DEPTH: False # Use metric depth variant
 TEST:
   ENABLE: True
   DATASET: UCF101
@@ -79,8 +89,3 @@ TEST:
 DATA_LOADER:
   NUM_WORKERS: 4
   PIN_MEMORY: True
-
-
-
-
-
