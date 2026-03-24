@@ -97,6 +97,26 @@ class BaseDataset(torch.utils.data.Dataset):
         else:
             raise NotImplementedError('Model not supported')
 
+        # Initialize depth wrapper if needed
+        self.use_depth = cfg.MODEL.USE_DEPTH
+        self.depth_wrapper = None
+        if self.use_depth:
+            try:
+                from point_tracking.depth_wrapper import DepthWrapper
+                depth_config = {
+                    "encoder": cfg.MODEL.DEPTH.get("ENCODER", "vitl"),
+                    "input_size": cfg.MODEL.DEPTH.get("INPUT_SIZE", 518),
+                    "max_res": cfg.MODEL.DEPTH.get("MAX_RES", 1280),
+                    "fp32": cfg.MODEL.DEPTH.get("FP32", False),
+                    "is_metrics": cfg.MODEL.DEPTH.get("USE_METRIC_DEPTH", False),
+                    "device": "cuda" if torch.cuda.is_available() else "cpu",
+                }
+                self.depth_wrapper = DepthWrapper(config_dict=depth_config, use_env=False)
+                logger.info("Depth wrapper initialized for trajectory-aligned depth sampling.")
+            except ImportError as e:
+                logger.warning(f"Failed to import depth modules: {e}. Depth features will not be generated.")
+                self.use_depth = False
+
     def _construct_loader(self):
         """
         Construct the video loader.
@@ -197,9 +217,31 @@ class BaseDataset(torch.utils.data.Dataset):
 
 
         num_points = pred_tracks.shape[1]
-        # Load depth features if available (will be filtered along with points)
+        # Load or generate depth features (will be filtered along with points)
         has_depth = 'depth_features' in pt_dict
-        if has_depth:
+        if not has_depth and self.use_depth and self.depth_wrapper is not None:
+            # Generate depth on-the-fly (Option B)
+            try:
+                # Get full video frames for depth generation
+                video_for_depth = utils.read_video(self._path_to_videos[index],
+                                                      total_frames=pred_tracks.shape[0],
+                                                      indices_to_take=None)
+                video_for_depth_np = (video_for_depth * 255).astype(np.uint8) if video_for_depth.max() <= 1.0 else video_for_depth.astype(np.uint8)
+                
+                # Generate depth maps [T, H, W]
+                depths_maps, _ = self.depth_wrapper.generate_depth_map(video_for_depth_np)
+                
+                # Sample depth at tracked coordinates [T, N, 1]
+                depth_features = self.depth_wrapper.sample_depth_at_tracks(
+                    depths_maps,
+                    pred_tracks.numpy(),
+                    pred_visibility.numpy()
+                )
+                has_depth = True
+            except Exception as e:
+                logger.warning(f"Failed to generate depth features: {e}")
+                has_depth = False
+        elif has_depth:
             depth_features = torch.from_numpy(pt_dict['depth_features']).float() if isinstance(pt_dict['depth_features'], np.ndarray) else pt_dict['depth_features'].float()
         
         if ((num_points > self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE) or
