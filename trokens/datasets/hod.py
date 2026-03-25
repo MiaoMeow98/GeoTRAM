@@ -410,8 +410,6 @@ def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=
     acc_hist = histogram_method(disp_xyz, num_bins, delta, preserve_temporal)
     return np.concat([displacement_hist, acc_hist])
 
-
-
 def get_orientation_hist(points, num_bins, delta=1, preserve_temporal=False, orientation_hist_type='2d'):
     """Get histogram of oriented displacements for the points
 
@@ -528,7 +526,7 @@ def aggo_top_down(feat, req_c, min_samples_per_cluster=1):
 
 
 def get_hod_based_clustering(points, num_bins, req_c=None,
-                            temporal_rate=4, min_samples_per_cluster=1):
+                            temporal_rate=4, min_samples_per_cluster=1, orientation_hist_type='2d'):
     """Get histogram of oriented displacements for the points
 
     Args:
@@ -540,7 +538,7 @@ def get_hod_based_clustering(points, num_bins, req_c=None,
     """
     points = points[:, ::temporal_rate]
 
-    hist = get_orientation_hist(points, num_bins)
+    hist = get_orientation_hist(points, num_bins, delta=temporal_rate, preserve_temporal=False, orientation_hist_type=orientation_hist_type)
     req_c_clusters = aggo_top_down(hist, req_c,
                                 min_samples_per_cluster=min_samples_per_cluster)
 
@@ -551,7 +549,7 @@ def get_hod_based_clustering(points, num_bins, req_c=None,
 
 def hod_based_sampling(points, points_to_sample=None, num_bins=32,
                         num_clusters=None, id_based_sampling_on=True,
-                        min_samples_per_cluster=1):
+                        min_samples_per_cluster=1, orientation_hist_type='2d'):
     """HOD based sampling
 
     Args:
@@ -574,7 +572,9 @@ def hod_based_sampling(points, points_to_sample=None, num_bins=32,
     if len(points_to_use) > num_clusters:
         ids_to_consider = get_hod_based_clustering(
                             points_to_use, num_bins, req_c=num_clusters,
-                            min_samples_per_cluster=min_samples_per_cluster)
+                            min_samples_per_cluster=min_samples_per_cluster,
+                            orientation_hist_type=orientation_hist_type
+                        )
     else:
         ids_to_consider = np.arange(points_to_use.shape[0])
     if id_based_sampling_on:
@@ -707,7 +707,9 @@ def hod_obj_id_sampling(cfg, pt_dict, num_bins=32, num_clusters=16,
                                             num_bins=num_bins,
                                             num_clusters=num_clusters,
                                             id_based_sampling_on=False,
-                                            min_samples_per_cluster=min_samples_per_cluster)
+                                            min_samples_per_cluster=min_samples_per_cluster,
+                                            orientation_hist_type=cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE
+                                            )
     if pt_average:
         ids_to_consider = np.array([ids_to_consider[new_obj_ids[idx]]
                                         for idx in range(new_obj_ids.shape[0])])
