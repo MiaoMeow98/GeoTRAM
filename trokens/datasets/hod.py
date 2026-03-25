@@ -264,19 +264,21 @@ def disp_wth_delta(points, delta):
     """Compute displacement with time delta if not 1
 
     Args:
-        points (np.ndarray): Points
+        points (np.ndarray): Points of shape (N, T, D), with D being 2 for 2D points and 3 for depth-aware points
         delta (int): Time delta
 
     Returns:
         np.ndarray: Displacement
     """
+    points_dim = points.shape[2]
+    
     if delta == 1:
         return points[:, 1:] - points[:, :-1]
     else:
         # For t ≤ delta: calculate displacement from t=0
         # For t > delta: calculate displacement from t-delta
         temporal_length = points.shape[1]
-        disp = np.zeros((points.shape[0], temporal_length-1, 2))
+        disp = np.zeros((points.shape[0], temporal_length-1, points_dim))
 
         # First delta steps: displacement from t=0
         disp[:, :delta] = points[:, 1:delta+1] - points[:, 0:1]
@@ -284,18 +286,20 @@ def disp_wth_delta(points, delta):
             disp[:, t] = points[:, t] - points[:, t-delta]
         return disp
 
-
-def get_orientation_hist(points, num_bins, delta=1, preserve_temporal=False):
+def histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=False):
     """Get histogram of oriented displacements for the points
 
     Args:
-        points (np.ndarray ): Point to use (N, T, 2)
+        points (np.ndarray ): 
+            Point to use, can be regular 2D points (N, T, 2) or depth-aware 3D points (N, T, 3) where the 3rd dimension is depth
         num_bins (int): Number of bins to use for the histogram
-
+        
     Returns:
         final_hist: Histogram of oriented displacements (N, num_bins)
     """
-
+    print("In get_orientation_hist")
+    print("min: ", np.min(points))
+    print("max: ", np.max(points))
     disp = disp_wth_delta(points, delta)
     magnitude = np.linalg.norm(disp, axis=-1)
     angle = np.arctan2(disp[:, :,1], disp[:, :,0]) / np.pi
@@ -314,6 +318,120 @@ def get_orientation_hist(points, num_bins, delta=1, preserve_temporal=False):
                                                     num_bins, preserve_temporal)
     final_hist = forward_hist_vec + back_hist_vec
     return final_hist
+
+def depth_aware_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=False):
+    """Get histogram of histogram of oriented depth-aware displacements for the 3D points
+
+    Args:
+        points (np.ndarray ): 
+            Depth-aware 3D points (N, T, 3) where the 3rd dimension is depth
+        num_bins (int): Number of bins to use for the histogram
+    
+    Logic:
+        we get HoD for xy, xz and yz planes and concatenate them to get the final histogram. For each plane, we compute the angle in that plane and use it to get the bins. The magnitude is the same for all planes and is used as weights for the bins.
+    Returns:
+        final_hist: Histogram of oriented displacements (N, num_bins*3)
+    """
+    
+    hod_xy = histogram_of_oriented_displacements(points[:, :, :2], num_bins, delta, preserve_temporal)
+    hod_xz = histogram_of_oriented_displacements(points[:, :, [0, 2]], num_bins, delta, preserve_temporal)
+    hod_yz = histogram_of_oriented_displacements(points[:, :, [1,2]], num_bins, delta, preserve_temporal)
+    final_hist = np.concatenate([hod_xy, hod_xz, hod_yz], axis=-1)
+    
+    return final_hist
+
+def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=False):
+    """Get histogram of spherical histogram  oriented displacements for the 3D points
+
+    Args:
+        points (np.ndarray ): 
+            Depth-aware 3D points (N, T, 3) where the 3rd dimension is depth
+        num_bins (int): Number of bins to use for the histogram
+            we assume that num_bins is same for theta and phi
+    
+    Logic:
+        we get HoD for xy, xz and yz planes and concatenate them to get the final histogram. For each plane, we compute the angle in that plane and use it to get the bins. The magnitude is the same for all planes and is used as weights for the bins.
+    Returns:
+        final_hist: Histogram of oriented displacements (N, num_bins*3)
+    """
+    print("min: ", np.min(points))
+    print("max: ", np.max(points))
+    disp_xyz = disp_wth_delta(points[:, :, [0, 1, 2]], delta)
+    dx = disp_xyz[:, :, 0]
+    dy = disp_xyz[:, :, 1]
+    dz = disp_xyz[:, :, 2]
+    
+    magnitude_xyz = np.linalg.norm(disp_xyz, axis=-1)
+    
+    theta = np.arctan2(dy, dx) / np.pi # angle in xy plane
+    theta = (theta+1)/2
+    
+    phi = np.arctan2(dz, np.sqrt(dx**2 + dy**2)) # angle between z axis and the projection in xy plane
+    phi = (phi + np.pi / 2) / np.pi
+    
+    eps = 1e-8
+    theta = np.clip(theta, 0, 1 - eps)
+    phi = np.clip(phi, 0, 1 - eps)
+
+    # histogram with (num_bins * num_bins) bins for theta and phi
+    theta_pos = theta * num_bins
+    phi_pos = phi * num_bins
+    
+    theta_frac, theta0 = np.modf(theta_pos)
+    phi_frac, phi0 = np.modf(phi_pos)
+    
+    theta0 = theta0.astype(int) % num_bins
+    phi0 = phi0.astype(int).clip(0, num_bins - 1)
+    
+    theta1 = (theta0 + 1) % num_bins
+    phi1 = np.clip(phi0 + 1, 0, num_bins - 1)
+    
+    w00 = (1 - theta_frac) * (1 - phi_frac) * magnitude_xyz
+    w01 = (1 - theta_frac) * phi_frac * magnitude_xyz
+    w10 = theta_frac * (1 - phi_frac) * magnitude_xyz
+    w11 = theta_frac * phi_frac * magnitude_xyz
+    
+    N,T = magnitude_xyz.shape
+    hist = np.zeros((N, num_bins * num_bins), dtype=np.float32)
+    
+    for n in range(N):
+        for t in range(T):
+            hist[n,theta0[n,t] * num_bins + phi0[n,t]] += w00[n,t]
+            hist[n,theta0[n,t] * num_bins + phi1[n,t]] += w01[n,t]
+            hist[n,theta1[n,t] * num_bins + phi0[n,t]] += w10[n,t]
+            hist[n,theta1[n,t] * num_bins + phi1[n,t]] += w11[n,t]
+
+    return hist
+    
+
+def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=False, histogram_method=spherical_histogram_of_oriented_displacements):
+    disp_xyz = disp_wth_delta(points[:, :, [0, 1, 2]], delta)
+    displacement_hist = histogram_method(points, num_bins, delta, preserve_temporal)
+    acc_hist = histogram_method(disp_xyz, num_bins, delta, preserve_temporal)
+    return np.concat([displacement_hist, acc_hist])
+
+def get_orientation_hist(points, num_bins, delta=1, preserve_temporal=False, orientation_hist_type='2d'):
+    """Get histogram of oriented displacements for the points
+
+    Args:
+        points (np.ndarray ): 
+            Point to use, can be regular 2D points (N, T, 2) or depth-aware 3D points (N, T, 3) where the 3rd dimension is depth
+        num_bins (int): Number of bins to use for the histogram
+        orientation_hist_type (str): 
+            Type of orientation histogram to compute, either '2d' or for 3d : '3d_interplane', '3d_spherical', '3d_spatio_temporal'
+    Returns:
+        final_hist: Histogram of oriented displacements (N, num_bins)
+    """
+    if orientation_hist_type == '2d':
+        return histogram_of_oriented_displacements(points, num_bins, delta, preserve_temporal)
+    elif orientation_hist_type == '3d_interplane':
+        return depth_aware_histogram_of_oriented_displacements(points, num_bins, delta, preserve_temporal)
+    elif orientation_hist_type == '3d_spherical':
+        return spherical_histogram_of_oriented_displacements(points, num_bins, delta, preserve_temporal)
+    elif orientation_hist_type == '3d_spatio_temporal':
+        return spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta, preserve_temporal)
+    else:
+        raise ValueError(f"Invalid orientation_hist_type: {orientation_hist_type}")
 
 def get_l1_distance_matrix(matrix):
     """Calculate L1 distance between all pairs of samples in matrix using vectorization
@@ -408,7 +526,7 @@ def aggo_top_down(feat, req_c, min_samples_per_cluster=1):
 
 
 def get_hod_based_clustering(points, num_bins, req_c=None,
-                            temporal_rate=4, min_samples_per_cluster=1):
+                            temporal_rate=4, min_samples_per_cluster=1, orientation_hist_type='2d'):
     """Get histogram of oriented displacements for the points
 
     Args:
@@ -420,7 +538,7 @@ def get_hod_based_clustering(points, num_bins, req_c=None,
     """
     points = points[:, ::temporal_rate]
 
-    hist = get_orientation_hist(points, num_bins)
+    hist = get_orientation_hist(points, num_bins, delta=temporal_rate, preserve_temporal=False, orientation_hist_type=orientation_hist_type)
     req_c_clusters = aggo_top_down(hist, req_c,
                                 min_samples_per_cluster=min_samples_per_cluster)
 
@@ -431,7 +549,7 @@ def get_hod_based_clustering(points, num_bins, req_c=None,
 
 def hod_based_sampling(points, points_to_sample=None, num_bins=32,
                         num_clusters=None, id_based_sampling_on=True,
-                        min_samples_per_cluster=1):
+                        min_samples_per_cluster=1, orientation_hist_type='2d'):
     """HOD based sampling
 
     Args:
@@ -454,7 +572,9 @@ def hod_based_sampling(points, points_to_sample=None, num_bins=32,
     if len(points_to_use) > num_clusters:
         ids_to_consider = get_hod_based_clustering(
                             points_to_use, num_bins, req_c=num_clusters,
-                            min_samples_per_cluster=min_samples_per_cluster)
+                            min_samples_per_cluster=min_samples_per_cluster,
+                            orientation_hist_type=orientation_hist_type
+                        )
     else:
         ids_to_consider = np.arange(points_to_use.shape[0])
     if id_based_sampling_on:
@@ -587,7 +707,9 @@ def hod_obj_id_sampling(cfg, pt_dict, num_bins=32, num_clusters=16,
                                             num_bins=num_bins,
                                             num_clusters=num_clusters,
                                             id_based_sampling_on=False,
-                                            min_samples_per_cluster=min_samples_per_cluster)
+                                            min_samples_per_cluster=min_samples_per_cluster,
+                                            orientation_hist_type=cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE
+                                            )
     if pt_average:
         ids_to_consider = np.array([ids_to_consider[new_obj_ids[idx]]
                                         for idx in range(new_obj_ids.shape[0])])

@@ -203,7 +203,7 @@ class Pointformer(nn.Module):
             self.cross_motion_module = CrossMotionModule(
                 out_feature_dim=self.embed_dim,
                 num_patches=self.num_patches,
-                in_fea_dim_crossmotion=2*self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE,
+                in_fea_dim_crossmotion=self.cfg.POINT_INFO.POINT_DIM * self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE,
             )
 
         if cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
@@ -565,7 +565,7 @@ def create_normalized_grid(image_size=224, grid_size=16):
         grid_size (int): Size of the grid (e.g., 16 for 16x16 grid)
     Returns:
         grid_points: Tensor of shape [grid_size*grid_size, 2] containing normalized x,y coordinates
-    """
+    """ 
     # Create linear spaces for x and y coordinates
     grid_step = image_size // grid_size
     points = torch.arange(grid_step // 2, image_size, grid_step)

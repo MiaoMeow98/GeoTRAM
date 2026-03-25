@@ -18,6 +18,9 @@ POINT_INFO:
   SAMPLING_TYPE: random
   NUM_POINTS_TO_SAMPLE: 256
   GRID_SIZE: 16
+  POINT_DIM : 2 # 2 for 2d, 3 for 3d
+  HOD_ORIENTATION_HIST_TYPE:  '2d' # '2d' or for 3d : '3d_interplane', '3d_spherical', '3d_spatio_temporal'
+  
 TRAIN:
   ENABLE: True
   DATASET: UCF101
