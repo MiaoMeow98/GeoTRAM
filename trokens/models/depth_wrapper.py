@@ -1,6 +1,9 @@
 import os
+
+from requests import patch
 import torch
 import torch.nn.functional as F
+import torch.nn as nn
 from pathlib import Path
 from vda_repo.video_depth_anything.video_depth import VideoDepthAnything
 from collections import defaultdict
@@ -108,12 +111,11 @@ class DepthWrapper:
         fps_tensor = torch.tensor(fps_list, device=self.device) # [BS]
         return depth_maps, fps_tensor
 
-    def sample_depth_at_tracks(self, depth_maps, pred_tracks, pred_visibility, feat_extract_mode = None, dino_patch_size = 16):
+    def sample_depth_at_tracks(self, depth_maps, pred_tracks, feat_extract_mode = None, dino_patch_size = 16):
         """ Sample depth values at tracked point coordinates + surrounding grid of [patch_size x patch_size]. 
         Args:
             depth_maps (torch.Tensor or np.ndarray): Depth maps of shape (T, H, W)
             pred_tracks (np.ndarray): Tracked point coordinates of shape (T, N, 2) normalized to [-1, 1] range
-            pred_visibility (np.ndarray): Visibility mask of shape (T, N)
         Returns:
             depth_tokens (torch.Tensor): Sampled depth values of shape (T, N, 1)
         """ 
@@ -167,3 +169,35 @@ class DepthWrapper:
             "focal_length_y": self.focal_length_y,
             "device": self.device,
         }
+
+class DepthEmbedder(torch.nn.Module):
+    def __init__(self, config_dict, dino_dim=None, project_to_dino_dim=False):
+        super().__init__()
+        self.input_depth_map_dim = config_dict.get("input_depth_map_dim", 16) # P*P
+        self.output_depth_embed_dim = config_dict.get("output_depth_embed_dim", 32) # depth_embed_dim
+        self.dino_dim = dino_dim 
+        self.project_to_dino_dim = project_to_dino_dim
+        self.depth_embed = nn.Sequential(
+            nn.Conv2d(1, 16, kernel_size=3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(16, self.output_depth_embed_dim, kernel_size=3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.AdaptiveAvgPool2d(1)   # → [B*T*N, D, 1, 1]
+        )
+        if self.project_to_dino_dim:
+            self.proj = nn.Linear(self.output_depth_embed_dim, self.dino_dim)
+            self.scale = nn.Parameter(torch.tensor(0.1))
+                
+    def forward(self, depth_map):
+        B, T, N, PP = depth_map.shape
+        P = torch.sqrt(torch.tensor(PP)).int().item()
+        x = depth_map.view(B * T * N, 1, P, P)
+        feat = self.depth_embed(x)  # [B*T*N, D, 1, 1]
+        feat = feat.flatten(1) # [B*T*N, D]
+        if self.project_to_dino_dim:
+            feat = self.proj(feat) * self.scale   # [B*T*N, dino_dim]
+            out_dim = self.dino_dim
+        else:
+            out_dim = self.output_depth_embed_dim
+        feat = feat.view(B, T, N, out_dim)
+        return feat # [B, T, N, D or dino_dim]

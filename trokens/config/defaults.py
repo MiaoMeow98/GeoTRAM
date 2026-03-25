@@ -229,6 +229,13 @@ _C.MODEL.DEPTH.CHECKPOINT_PATH = None
 _C.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
 
 # ---------------------------------------------------------------------------- #
+# Depth feature embedding 
+# ---------------------------------------------------------------------------- #
+_C.MODEL.DEPTH_EMBEDDER = CfgNode()
+_C.MODEL.DEPTH_EMBEDDER.INPUT_DEPTH_MAP_DIM = 256 # _C.MF.PATCH_SIZE ** 2
+_C.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM = 32
+
+# ---------------------------------------------------------------------------- #
 # MF options
 # ---------------------------------------------------------------------------- #
 _C.MF = CfgNode()
@@ -313,9 +320,12 @@ _C.MF.POINT_SAMPLING = "None"
 _C.MF.POINTS_TO_SAMPLE = 256
 _C.MF.RANDOM_POINTS = False
 
-
-
-
+# -----------------------------------------------------------------------------
+# Fusion options
+# -----------------------------------------------------------------------------
+_C.MODEL.FUSION = CfgNode()
+_C.MODEL.FUSION.TYPE = "concat"  # 'concat', 'add'
+_C.MODEL.FUSION.OUTPUT_DIM = None  
 # -----------------------------------------------------------------------------
 # Data options
 # -----------------------------------------------------------------------------

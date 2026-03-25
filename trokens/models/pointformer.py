@@ -16,7 +16,8 @@ from trokens.models.branches.motion_blocks import (
     HODMotionModule
 )
 from trokens.datasets.hod import get_orientation_hist
-from trokens.models.depth_wrapper import DepthWrapper
+from trokens.models.depth_wrapper import DepthWrapper, DepthEmbedder
+from trokens.models.fuser import FusionModule
 from .build import MODEL_REGISTRY
 
 # pylint: disable=unused-argument,redefined-builtin
@@ -27,6 +28,7 @@ class Pointformer(nn.Module):
     """
     def __init__(self, cfg):
         super().__init__()
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.img_size = cfg.DATA.TRAIN_CROP_SIZE
         # self.patch_size = cfg.MF.PATCH_SIZE
         if cfg.MODEL.FEAT_EXTRACTOR == "dino":
@@ -76,6 +78,27 @@ class Pointformer(nn.Module):
         else:
             self.point_grid_size = int(self.num_patches ** 0.5)
 
+        # fusion module logic
+        if cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
+            if cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
+                feat_dim = cfg.POINT_INFO.HOD.NUM_BINS * 7
+            else:
+                feat_dim = cfg.POINT_INFO.HOD.NUM_BINS
+        else:
+            feat_dim = 0
+            
+        self.fusion_module = FusionModule(
+            fusion_type= cfg.MODEL.FUSION.TYPE,
+            semantic_feat_dim = self.dino_feat_size,
+            use_depth = cfg.MODEL.USE_DEPTH,
+            depth_emb_dim= cfg.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM,
+            use_hod_motion_module= cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE,
+            hod_motion_feat_dim= feat_dim,
+            use_cross_motion_module= cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE,
+            cross_motion_feat_dim= self.embed_dim,
+            output_dim= cfg.MODEL.FUSION.OUTPUT_DIM
+        ).to(device)
+                
         # CLS token
         if cfg.MODEL.USE_CLS_TOKEN:
             self.cls_token = nn.Parameter(torch.zeros(1, 1, self.embed_dim))
@@ -94,7 +117,7 @@ class Pointformer(nn.Module):
             # pt_attention is introduced, for now its just space-time attention
             _block = TrajectoryAttentionBlock(
                 cfg = cfg,
-                dim=self.embed_dim,
+                dim=self.fusion_module.output_dim,
                 num_heads=self.num_heads,
                 mlp_ratio=self.mlp_ratio,
                 qkv_bias=self.qkv_bias,
@@ -109,7 +132,7 @@ class Pointformer(nn.Module):
 
             blocks.append(_block)
         self.blocks = nn.ModuleList(blocks)
-        self.norm = norm_layer(self.embed_dim)
+        self.norm = norm_layer(self.fusion_module.output_dim)
         if self.cfg.MODEL.APPEARANCE_MODULE_DISABLE:
             assert (
             self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE or
@@ -188,7 +211,7 @@ class Pointformer(nn.Module):
             layer = self.dino.norm
             self.hook = layer.register_forward_hook(self.hook_fn(self.feat_dict, 'dino'))
 
-            self.dino.cuda()
+            self.dino = self.dino.to(device)
             # Set all DINO parameters to not require gradients
             for param in self.dino.parameters():
                 param.requires_grad = False
@@ -201,9 +224,15 @@ class Pointformer(nn.Module):
             self.depth_wrapper = DepthWrapper(cfg.MODEL.DEPTH)
             self.depth_feat_dict = dict()
             self.depth_wrapper.video_depth_anything.eval()
-            self.depth_wrapper.video_depth_anything = self.depth_wrapper.video_depth_anything.to(self.device)
+            self.depth_wrapper.video_depth_anything = self.depth_wrapper.video_depth_anything.to(device)
+            self.depth_embedder = DepthEmbedder(
+                cfg.MODEL.DEPTH_EMBEDDER,
+                dino_dim=self.dino_feat_size,
+                project_to_dino_dim=cfg.MODEL.FUSION.TYPE=='add',
+            ).to(device)
         else:
             self.depth_wrapper = None
+            self.depth_embedder = None
               
         if cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE:
             self.cross_motion_module = CrossMotionModule(
@@ -224,6 +253,7 @@ class Pointformer(nn.Module):
                 out_feature_dim=self.embed_dim,
                 num_patches=self.num_patches,
             )
+            
 
     def hook_fn(self, feat_dict, layer_name):
         """Hook function to extract features of specific layers"""
@@ -424,11 +454,19 @@ class Pointformer(nn.Module):
 
                 else:
                     raise NotImplementedError('Feature extractor not implemented')
-            if skip_depth_extractor:
-                depth_feat = torch.randn_like(feat_to_use).to(x.device)
-                actual_fps = torch.rand([batch_size], device=x.device) * self.temporal_resolution
-            else:
-                depth_maps, actual_fps = self.depth_wrapper.generate_depth_map_batch(x)
+            depth_maps = None
+            if self.cfg.MODEL.USE_DEPTH:
+                if skip_depth_extractor:
+                    batch_size, num_frames, _, height, width = x.shape
+                    depth_maps = torch.randn(
+                        batch_size,
+                        num_frames,
+                        height,
+                        width,
+                        device=x.device,
+                    )
+                else:
+                    depth_maps, _ = self.depth_wrapper.generate_depth_map_batch(x)
             
             if self.cfg.MF.USE_BASE_POS_EMBED:
                 feat_to_use = self.add_st_pos_embeddings(feat_to_use)
@@ -472,26 +510,32 @@ class Pointformer(nn.Module):
                 sampled_depth_feat = self.depth_wrapper.sample_depth_at_tracks(
                     depth_maps, 
                     metadata['pred_tracks'],
-                    metadata['pred_visibility'],
-                    feat_extract_mode=self.cfg.MODEL.FEAT_EXTRACT_MODE, 
-                    feat_extract_mode_depth=self.cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE,
+                    feat_extract_mode=self.cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE,
                     dino_patch_size=self.patch_size
                 ) # [BS, T, N, 1]
+                sampled_depth_feat = self.depth_embedder(sampled_depth_feat) # [BS, T, N, D]
             else:
                 sampled_depth_feat = None 
         else:
             sampled_feat = 0
-            sampled_depth_feat = None             
+            sampled_depth_feat = 0             
 
         if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
             hod_motion_feat = self.hod_motion_module(metadata['hod_feat'].float())
-            sampled_feat = sampled_feat + hod_motion_feat
+            # sampled_feat = sampled_feat + hod_motion_feat
 
         if self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE:
             cross_motion_feat = self.cross_motion_module(
                 metadata['pred_tracks'], metadata['pred_visibility'])
-            sampled_feat = sampled_feat + cross_motion_feat
+            # sampled_feat = sampled_feat + cross_motion_feat
 
+        sampled_feat = self.fusion_module(
+            semantic_feat=sampled_feat,
+            depth_feat=sampled_depth_feat if self.cfg.MODEL.USE_DEPTH else None,
+            hod_motion_feat=hod_motion_feat if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE else None,
+            cross_motion_feat=cross_motion_feat if self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE else None,
+        )
+        
         cls_x, patch_x = self.pt_forward(sampled_feat, metadata)
         # x = self.forward_features(x, metadata) # [BS, d]
         x = self.head_drop(cls_x)
