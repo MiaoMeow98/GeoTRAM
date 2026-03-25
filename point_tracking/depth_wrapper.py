@@ -1,8 +1,21 @@
 import os
+import sys
 import torch
 import torch.nn.functional as F
 from pathlib import Path
-from vda_repo.video_depth_anything.video_depth import VideoDepthAnything
+
+current_dir = os.path.dirname(os.path.abspath(__file__))
+vda_path = os.path.abspath(os.path.join(current_dir, "..", "vda_repo"))
+
+if vda_path not in sys.path:
+    sys.path.insert(0, vda_path)
+
+try:
+    from vda_repo.video_depth_anything.video_depth import VideoDepthAnything
+
+    print("Successfully loaded VideoDepthAnything with local submodule utils!")
+except ImportError as e:
+    print(f"Import failed: {e}")
 
 
 class DepthWrapper:
@@ -174,13 +187,13 @@ class DepthWrapper:
     def sample_depth_at_tracks(self, depth_maps, pred_tracks, pred_visibility):
         """
         Sample depth values at tracked point coordinates.
-        
+
         Args:
             depth_maps (torch.Tensor or np.ndarray): Depth maps of shape (T, H, W)
             pred_tracks (np.ndarray): Tracked point coordinates of shape (T, N, 2)
                 normalized to [-1, 1] range
             pred_visibility (np.ndarray): Visibility mask of shape (T, N)
-        
+
         Returns:
             depth_tokens (torch.Tensor): Sampled depth values of shape (T, N, 1)
         """
@@ -189,70 +202,60 @@ class DepthWrapper:
             depth_maps = torch.from_numpy(depth_maps).float().to(self.device)
         else:
             depth_maps = depth_maps.float().to(self.device)
-        
+
         if not isinstance(pred_tracks, torch.Tensor):
             pred_tracks = torch.from_numpy(pred_tracks).float().to(self.device)
         else:
             pred_tracks = pred_tracks.float().to(self.device)
-        
+
         if not isinstance(pred_visibility, torch.Tensor):
-            pred_visibility = torch.from_numpy(pred_visibility).float().to(self.device)
+            pred_visibility = (
+                torch.from_numpy(pred_visibility).float().to(self.device)
+            )
         else:
             pred_visibility = pred_visibility.float().to(self.device)
-        
+
         T, H, W = depth_maps.shape
         T_tracks, N, _ = pred_tracks.shape
         assert T == T_tracks, f"Time dimension mismatch: {T} vs {T_tracks}"
-        
-        # Reshape for grid_sample: (T*N, 1, 1, 2)
-        pred_tracks_reshaped = pred_tracks.reshape(T * N, 1, 1, 2)
-        
-        # Reshape depth_maps: (T, 1, H, W)
-        depth_maps_reshaped = depth_maps.unsqueeze(1)
-        
-        # Sample depth at tracked locations using grid_sample
-        sampled_depth = F.grid_sample(
-            depth_maps_reshaped.repeat(1, 1, 1, 1),  # (T, 1, H, W)
-            pred_tracks_reshaped,  # (T*N, 1, 1, 2)
-            align_corners=True,
-            mode='bilinear',
-            padding_mode='zeros'
-        )
-        # sampled_depth shape: (T, 1, 1, 1) per track, need to reshape
-        
-        # Better approach: process each time step
+
+        # Process each time step separately
         depth_tokens = []
         for t in range(T):
             depth_t = depth_maps[t]  # (H, W)
             tracks_t = pred_tracks[t]  # (N, 2)
             vis_t = pred_visibility[t]  # (N,)
-            
+
             # Reshape for grid_sample: (1, 1, N, 2)
             tracks_t_grid = tracks_t.unsqueeze(0).unsqueeze(0)  # (1, 1, N, 2)
             depth_t_grid = depth_t.unsqueeze(0).unsqueeze(0)  # (1, 1, H, W)
-            
+
             # Sample depth at track locations
             sampled_t = F.grid_sample(
                 depth_t_grid,
                 tracks_t_grid,
                 align_corners=True,
-                mode='bilinear',
-                padding_mode='zeros'
+                mode="bilinear",
+                padding_mode="zeros",
             )  # (1, 1, 1, N)
-            
-            sampled_t = sampled_t.squeeze(0).squeeze(0)  # (N,)
-            
+
+            # Remove all singleton dimensions
+            sampled_t = sampled_t.squeeze()  # (N,)
+
+            # Ensure visibility is on same device and correct shape
+            vis_t = vis_t.to(sampled_t.device)
+
             # Apply visibility mask (set invisible points to 0)
             sampled_t = sampled_t * vis_t
-            
+
             depth_tokens.append(sampled_t)
-        
+
         # Stack across time: (T, N)
         depth_tokens = torch.stack(depth_tokens, dim=0)
-        
+
         # Add feature dimension: (T, N, 1)
         depth_tokens = depth_tokens.unsqueeze(-1)
-        
+
         return depth_tokens
 
     def get_config(self):
