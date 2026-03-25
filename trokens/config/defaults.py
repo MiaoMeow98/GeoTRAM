@@ -197,30 +197,26 @@ _C.MODEL.USE_EXTRA_ENCODER = False
 _C.MODEL.EXTRA_ENCODER_DEPTH = 1
 _C.MODEL.RESNET_REDUCE_DIM = False
 
-# Depth features for 3D trajectory lifting
+# ---------------------------------------------------------------------------- #
+# Depth anything options
+# ---------------------------------------------------------------------------- #
 _C.MODEL.USE_DEPTH = False
 
 # Depth module configuration
 _C.MODEL.DEPTH = CfgNode()
 
 # Encoder backbone for depth estimation: vitl, vitb, vits
-# vitl - large (slow, ~0.5s/frame, best quality)
-# vitb - medium (0.3s/frame, recommended)
-# vits - small (0.1s/frame, fast, lower quality)
 _C.MODEL.DEPTH.ENCODER = "vitl"
 
 # Input resolution for depth inference
-# Higher values provide more detail but are slower
 _C.MODEL.DEPTH.INPUT_SIZE = 518
 
 # Maximum resolution threshold for depth model
-# Videos larger than this are downsampled
 _C.MODEL.DEPTH.MAX_RES = 1280
 
-# Use FP32 precision (default: FP16 for memory efficiency)
+# Use FP32 precision 
 _C.MODEL.DEPTH.FP32 = False
 
-# Use metric depth variant (real-world depth in meters)
 # False = relative depth (0-1 normalized), True = metric depth
 _C.MODEL.DEPTH.USE_METRIC_DEPTH = False
 

@@ -47,14 +47,13 @@ class Pointformer(nn.Module):
         else:
             raise NotImplementedError('Feature extractor not implemented')
 
-
         self.in_chans = cfg.MF.CHANNELS
         if cfg.TRAIN.DATASET == "epickitchens" and cfg.TASK == 'classification':
             self.num_classes = [97, 300]
         else:
             self.num_classes = cfg.MODEL.NUM_CLASSES
 
-        self.depth = cfg.MF.DEPTH
+        self.depth = cfg.MF.DEPTH # Depth of transformer
         self.num_heads = cfg.MF.NUM_HEADS
         self.mlp_ratio = cfg.MF.MLP_RATIO
         self.qkv_bias = cfg.MF.QKV_BIAS
@@ -72,7 +71,6 @@ class Pointformer(nn.Module):
         self.num_patches = (224 // self.patch_size) ** 2
         if cfg.POINT_INFO.ENABLE:
             self.point_grid_size = self.get_point_grid_size()
-
         else:
             self.point_grid_size = int(self.num_patches ** 0.5)
 
@@ -84,7 +82,6 @@ class Pointformer(nn.Module):
             self.cls_token = nn.Identity()
 
         # # Positional embedding
-
         self.pos_drop = nn.Dropout(p=cfg.MF.POS_DROPOUT)
 
         dpr = [x.item() for x in torch.linspace(
@@ -166,8 +163,6 @@ class Pointformer(nn.Module):
         trunc_normal_(self.time_pos_embed, std=.02)
         self.space_pos_drop = nn.Dropout(p=cfg.MF.POS_DROPOUT)
         self.time_pos_drop = nn.Dropout(p=cfg.MF.POS_DROPOUT)
-
-
 
         self.spatial_pos_embed_drop = nn.Dropout(p=cfg.MF.POS_DROPOUT)
         self.layer_to_use = None
