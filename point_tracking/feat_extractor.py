@@ -5,9 +5,10 @@ from PIL import Image
 from torchvision import transforms
 from einops import rearrange
 from clustering import TorchKMeansVectorizedCluster
+from transformers import AutoImageProcessor, DPTForDepthEstimation
 
 class feature_extract(nn.Module):
-    def __init__(self):
+    def __init__(self, predict_depth=False):
         super().__init__()
         # Currently dinov2 ase is hard coded
         #TODO: Pass it using argparse.
@@ -17,6 +18,19 @@ class feature_extract(nn.Module):
                                    else "cpu")
         self.dinov2.to(self.device)
         self.dinov2.eval()
+        
+        # Load DPT depth model if enabled
+        self.predict_depth = predict_depth
+        self.depth_neck = None
+        self.depth_head = None
+        if self.predict_depth:
+            dpt_model = DPTForDepthEstimation.from_pretrained(depth_model_name)
+            self.depth_neck = dpt_model.neck
+            self.depth_head = dpt_model.head
+            self.depth_neck.to(self.device)
+            self.depth_head.to(self.device)
+            self.depth_neck.eval()
+            self.depth_head.eval()
 
 
     @torch.no_grad()
@@ -49,18 +63,42 @@ class feature_extract(nn.Module):
             x = torch.stack(processed_frames)
             x = x.to(self.device)
 
-            # Get features
-            feat = self.dinov2.forward_features(x)['x_norm_patchtokens']
+            #hidden states to pass to depth head
+            backbone_outputs = self.dinov2.forward_features(x, return_all_tokens=True)
+            hidden_states_all = backbone_outputs['hidden_states'] 
+            
+
+            # Select layers 3,6,9,12 for DPT neck
+            dpt_out_indices = [3, 6, 9, 12]
+            hidden_states_for_dpt = [hidden_states_all[i] for i in dpt_out_indices]
+
+            hidden_states = backbone_outputs['x_norm_patchtokens']
+            # Get features - This is done above 
+            #feat = self.dinov2.forward_features(x)['x_norm_patchtokens']
 
         else:
             raise ValueError(f"Invalid model type: {model_type}")
 
         # Reshape features
-        feat = rearrange(feat, '(b t) p d -> b t p d', b=batch_size, t=num_frames)
-        patch_size = int(feat.shape[2] ** 0.5)
+        feat = rearrange(hidden_states, '(b t) p d -> b t p d', b=batch_size, t=num_frames)
+        patch_size = int(feat.shape[2] ** 0.5)                  # this can be returned to be used by the depth head. 
         feat = rearrange(feat, 'b t (p q) d -> b t p q d', p=patch_size)
 
-        return feat
+        return feat, hidden_states_for_dpt
+
+    
+    @torch.no_grad()
+    def extract_depth_from_features(self, hidden_states_for_dpt): #patch_h and patch_w = patch_size
+        if not self.predict_depth:
+            return None
+        
+        patch_h_w = int(hidden_states_for_dpt[0].shape[1] ** 0.5) #Assumes square patch grid, which is true for ViT. If not, this needs to be modified to take separate patch_h and patch_w.
+        patch_h, patch_w = patch_h_w, patch_h_w 
+        
+        neck_out = self.depth_neck(hidden_states_for_dpt, patch_h, patch_w)
+        depth_maps = self.depth_head(neck_out)
+        return depth_maps
+
 
     def cluster_features(self, feat, method='dbscan', n_clusters=8,
                          prev_centers=None, global_clustering=False, use_torch=False):
