@@ -565,7 +565,7 @@ def create_normalized_grid(image_size=224, grid_size=16):
         grid_size (int): Size of the grid (e.g., 16 for 16x16 grid)
     Returns:
         grid_points: Tensor of shape [grid_size*grid_size, 2] containing normalized x,y coordinates
-    """
+    """ 
     # Create linear spaces for x and y coordinates
     grid_step = image_size // grid_size
     points = torch.arange(grid_step // 2, image_size, grid_step)
