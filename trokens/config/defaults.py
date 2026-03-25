@@ -218,8 +218,15 @@ _C.MODEL.DEPTH.MAX_RES = 1280
 _C.MODEL.DEPTH.FP32 = False
 
 # False = relative depth (0-1 normalized), True = metric depth
-_C.MODEL.DEPTH.USE_METRIC_DEPTH = False
+_C.MODEL.DEPTH.IS_METRICS = False
 
+# Focal length in x and y directions for depth estimation
+_C.MODEL.DEPTH.FOCAL_LENGTH_X = 470.4
+_C.MODEL.DEPTH.FOCAL_LENGTH_Y = 470.4
+
+# Checkpoint path for depth model
+_C.MODEL.DEPTH.CHECKPOINT_PATH = None
+_C.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
 
 # ---------------------------------------------------------------------------- #
 # MF options

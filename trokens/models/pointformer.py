@@ -16,6 +16,7 @@ from trokens.models.branches.motion_blocks import (
     HODMotionModule
 )
 from trokens.datasets.hod import get_orientation_hist
+from trokens.models.depth_wrapper import DepthWrapper
 from .build import MODEL_REGISTRY
 
 # pylint: disable=unused-argument,redefined-builtin
@@ -53,6 +54,7 @@ class Pointformer(nn.Module):
         else:
             self.num_classes = cfg.MODEL.NUM_CLASSES
 
+        # MF options
         self.depth = cfg.MF.DEPTH # Depth of transformer
         self.num_heads = cfg.MF.NUM_HEADS
         self.mlp_ratio = cfg.MF.MLP_RATIO
@@ -194,11 +196,20 @@ class Pointformer(nn.Module):
         else:
             raise NotImplementedError('Feature extractor not implemented')
 
+        if cfg.MODEL.USE_DEPTH:
+            print("Initializing depth wrapper")
+            self.depth_wrapper = DepthWrapper(cfg.MODEL.DEPTH)
+            self.depth_feat_dict = dict()
+            self.depth_wrapper.video_depth_anything.eval()
+            self.depth_wrapper.video_depth_anything = self.depth_wrapper.video_depth_anything.to(self.device)
+        else:
+            self.depth_wrapper = None
+              
         if cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE:
             self.cross_motion_module = CrossMotionModule(
                 out_feature_dim=self.embed_dim,
                 num_patches=self.num_patches,
-                in_fea_dim_crossmotion=2*self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE,
+                in_fea_dim_crossmotion=self.cfg.POINT_INFO.POINT_DIM * self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE,
             )
 
         if cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
@@ -235,7 +246,6 @@ class Pointformer(nn.Module):
             }
         return hook
 
-
     def init_weights(self):
         """Initialize weights"""
         for _, p in self.named_parameters():
@@ -264,12 +274,10 @@ class Pointformer(nn.Module):
         """Get classifier"""
         return self.head
 
-
     def get_point_grid_size(self):
         """Get point grid size"""
         all_divisors = divisors(self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE)
         return all_divisors[len(all_divisors) // 2]
-
 
     def get_dino_features(self, x):
         """ Get DINO features
@@ -393,6 +401,11 @@ class Pointformer(nn.Module):
             skip_feat_extractor = input_to_use['skip_feat_extractor']
         else:
             skip_feat_extractor = False
+        if 'skip_depth_extractor' in input_to_use:
+            skip_depth_extractor = input_to_use['skip_depth_extractor']
+        else:
+            skip_depth_extractor = False
+            
         if not self.cfg.MODEL.APPEARANCE_MODULE_DISABLE:
             if skip_feat_extractor:
                 embed_dim = self.embed_dim
@@ -411,20 +424,27 @@ class Pointformer(nn.Module):
 
                 else:
                     raise NotImplementedError('Feature extractor not implemented')
-
+            if skip_depth_extractor:
+                depth_feat = torch.randn_like(feat_to_use).to(x.device)
+                actual_fps = torch.rand([batch_size], device=x.device) * self.temporal_resolution
+            else:
+                depth_maps, actual_fps = self.depth_wrapper.generate_depth_map_batch(x)
+            
             if self.cfg.MF.USE_BASE_POS_EMBED:
                 feat_to_use = self.add_st_pos_embeddings(feat_to_use)
-
+                # ? does depth need positional embedding?
 
             if self.cfg.POINT_INFO.ENABLE:
-                bs, num_frames = feat_to_use.shape[:2]
+                # obtaining semantic features at the tracked point locations using grid sampling
+                bs, num_frames, p, q, d = feat_to_use.shape
                 feat_to_use = rearrange(feat_to_use, 'b t p q d -> (b t) p q d')
-                feat_to_use = rearrange(feat_to_use, 'b p q d -> b d p q')
+                feat_to_use = rearrange(feat_to_use, 'b p q d -> b d p q') 
                 num_x, num_y = feat_to_use.shape[-2:]
                 assert self.num_patches == num_x * num_y, "Number of patches mismatch"
                 pred_tracks = metadata['pred_tracks']
                 pred_tracks = pred_tracks.view(bs * num_frames, -1,1,2)
                 spatial_pos_embed = self.spatial_pos_embed.repeat(bs * num_frames, 1, 1, 1)
+                # here they sample per frame in the batch,  with D-channel feature maps over the P x Q patch grid
                 sampled_feat = F.grid_sample(
                     feat_to_use,
                     pred_tracks,
@@ -444,12 +464,24 @@ class Pointformer(nn.Module):
                 #Removing the extra added dim
                 sampled_feat = sampled_feat.squeeze(-2)
                 sampled_feat = rearrange(sampled_feat, '(b t) p d -> b t p d', t=num_frames)
-
             else:
                 sampled_feat = rearrange(feat_to_use, 'b t p q d -> b t (p q) d')
                 self.point_grid_size = int(sampled_feat.shape[2] ** 0.5)
+                
+            if self.cfg.POINT_INFO.ENABLE and self.cfg.MODEL.USE_DEPTH:
+                sampled_depth_feat = self.depth_wrapper.sample_depth_at_tracks(
+                    depth_maps, 
+                    metadata['pred_tracks'],
+                    metadata['pred_visibility'],
+                    feat_extract_mode=self.cfg.MODEL.FEAT_EXTRACT_MODE, 
+                    feat_extract_mode_depth=self.cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE,
+                    dino_patch_size=self.patch_size
+                ) # [BS, T, N, 1]
+            else:
+                sampled_depth_feat = None 
         else:
             sampled_feat = 0
+            sampled_depth_feat = None             
 
         if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
             hod_motion_feat = self.hod_motion_module(metadata['hod_feat'].float())
