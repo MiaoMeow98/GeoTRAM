@@ -7,8 +7,10 @@ import random
 import pickle
 import numpy as np
 import torch
+from pathlib import Path
 from torchvision import transforms
 from einops import rearrange
+import pandas as pd
 import trokens.utils.logging as logging
 
 from .build import DATASET_REGISTRY
@@ -18,6 +20,7 @@ from . import utils
 from .point_sampler import point_sampler, get_point_query_mask, temp_seed
 from . import autoaugment
 from .hod import get_orientation_hist, compute_temporal_pyramid
+from trokens.utils.depth_utils import sample_depth_at_tracks
 
 
 logger = logging.get_logger(__name__)
@@ -97,31 +100,66 @@ class BaseDataset(torch.utils.data.Dataset):
         else:
             raise NotImplementedError('Model not supported')
 
-        # Initialize depth wrapper if needed
+        # Initialize depth handling
         self.use_depth = cfg.MODEL.USE_DEPTH
-        self.depth_wrapper = None
+        self.depth_manifest = None
+        self.depth_pkl_map = {}  # Maps video_name -> depth_pkl_path
+        
+        # Try to load precomputed depth manifest
         if self.use_depth:
-            try:
-                from point_tracking.depth_wrapper import DepthWrapper
-                depth_config = {
-                    "encoder": cfg.MODEL.DEPTH.get("ENCODER", "vitl"),
-                    "input_size": cfg.MODEL.DEPTH.get("INPUT_SIZE", 518),
-                    "max_res": cfg.MODEL.DEPTH.get("MAX_RES", 1280),
-                    "fp32": cfg.MODEL.DEPTH.get("FP32", False),
-                    "is_metrics": cfg.MODEL.DEPTH.get("USE_METRIC_DEPTH", False),
-                    "device": "cuda" if torch.cuda.is_available() else "cpu",
-                }
-                self.depth_wrapper = DepthWrapper(config_dict=depth_config, use_env=False)
-                logger.info("Depth wrapper initialized for trajectory-aligned depth sampling.")
-            except ImportError as e:
-                logger.warning(f"Failed to import depth modules: {e}. Depth features will not be generated.")
-                self.use_depth = False
+            self._load_depth_manifest()
+            if self.depth_manifest is None:
+                logger.warning("USE_DEPTH is True but no precomputed depth manifest found. Run precompute_depth_maps.py to generate depths.")
 
     def _construct_loader(self):
         """
         Construct the video loader.
         """
         raise NotImplementedError('BaseDataset is not implemented')
+
+    def _load_depth_manifest(self):
+        """
+        Try to load precomputed depth manifest CSV.
+        
+        Looks for depth_precompute_manifest.csv in the precomputed depth directory.
+        The manifest should have columns: 'video', 'depth_pkl', 'status'
+        """
+        try:
+            # Try multiple possible locations for the manifest
+            possible_paths = [
+                os.path.join(self.cfg.DATA.PATH_TO_TROKEN_PT_DATA, 'depth_precompute', 'depth_precompute_manifest.csv'),
+                os.path.join(self.cfg.DATA.PATH_TO_DATA_DIR, '..', 'depth_precompute', 'depth_precompute_manifest.csv'),
+                './depth_precompute/depth_precompute_manifest.csv',
+            ]
+            
+            manifest_path = None
+            for path in possible_paths:
+                if os.path.exists(path):
+                    manifest_path = path
+                    break
+            
+            if manifest_path is None:
+                logger.info("No depth precompute manifest found. Will use on-the-fly depth computation if available.")
+                return
+            
+            # Load manifest
+            self.depth_manifest = pd.read_csv(manifest_path)
+            
+            # Filter for successful precomputations
+            successful = self.depth_manifest[self.depth_manifest['status'] == 'success']
+            
+            # Map video names to depth pickle paths
+            for _, row in successful.iterrows():
+                video_name = row['video']
+                depth_pkl = row['depth_pkl']
+                self.depth_pkl_map[video_name] = depth_pkl
+            
+            logger.info(f"Loaded depth manifest with {len(self.depth_pkl_map)} precomputed videos from {manifest_path}")
+            
+        except Exception as e:
+            logger.warning(f"Failed to load depth manifest: {e}. Will use on-the-fly computation.")
+            self.depth_manifest = None
+            self.depth_pkl_map = {}
 
 
     def get_seq_frames(self, video_length):
@@ -217,32 +255,37 @@ class BaseDataset(torch.utils.data.Dataset):
 
 
         num_points = pred_tracks.shape[1]
-        # Load or generate depth features (will be filtered along with points)
-        has_depth = 'depth_features' in pt_dict
-        if not has_depth and self.use_depth and self.depth_wrapper is not None:
-            # Generate depth on-the-fly (Option B)
+        # Load depth features from precomputed manifest
+        # Depths are precomputed via precompute_depth_maps.py
+        has_depth = False
+        depth_features = None
+        
+        if self.use_depth and self.depth_pkl_map:
             try:
-                # Get full video frames for depth generation
-                video_for_depth = utils.read_video(self._path_to_videos[index],
-                                                      total_frames=pred_tracks.shape[0],
-                                                      indices_to_take=None)
-                video_for_depth_np = (video_for_depth * 255).astype(np.uint8) if video_for_depth.max() <= 1.0 else video_for_depth.astype(np.uint8)
-                
-                # Generate depth maps [T, H, W]
-                depths_maps, _ = self.depth_wrapper.generate_depth_map(video_for_depth_np)
-                
-                # Sample depth at tracked coordinates [T, N, 1]
-                depth_features = self.depth_wrapper.sample_depth_at_tracks(
-                    depths_maps,
-                    pred_tracks.numpy(),
-                    pred_visibility.numpy()
-                )
-                has_depth = True
+                video_name = Path(self._path_to_videos[index]).stem
+                if video_name in self.depth_pkl_map:
+                    depth_pkl_path = self.depth_pkl_map[video_name]
+                    if os.path.exists(depth_pkl_path):
+                        depth_dict = pickle.load(open(depth_pkl_path, 'rb'))
+                        
+                        # Load raw depth maps [T, H, W]
+                        if 'depth_maps' in depth_dict:
+                            depth_maps = depth_dict['depth_maps']
+                            # Convert to numpy if needed
+                            if isinstance(depth_maps, torch.Tensor):
+                                depth_maps = depth_maps.numpy()
+                            
+                            # Sample depth at tracked coordinates using utility function
+                            device = 'cuda' if torch.cuda.is_available() else 'cpu'
+                            depth_features = sample_depth_at_tracks(
+                                depth_maps,
+                                pred_tracks.numpy(),
+                                pred_visibility.numpy(),
+                                device=device
+                            )  # [T, N, 1]
+                            has_depth = True
             except Exception as e:
-                logger.warning(f"Failed to generate depth features: {e}")
-                has_depth = False
-        elif has_depth:
-            depth_features = torch.from_numpy(pt_dict['depth_features']).float() if isinstance(pt_dict['depth_features'], np.ndarray) else pt_dict['depth_features'].float()
+                logger.warning(f"Failed to load precomputed depth for {video_name}: {e}")
         
         if ((num_points > self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE) or
             (self.cfg.POINT_INFO.PT_FIX_SAMPLING_TRAIN) or
