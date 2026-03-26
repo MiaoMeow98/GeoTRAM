@@ -140,17 +140,26 @@ def get_points_from_clustering(args, video_frames, feat_extractor, debug_vis_roo
     """
     _, n_frames, h, w, _ = video_frames.shape
     #extracting dino features
-    dino_features = feat_extractor(video_frames, model_type='dino').squeeze() # (T, 16, 16, 768)
+    dino_features, hidden_states_for_dpt = feat_extractor(video_frames, model_type='dino').squeeze() # (T, 16, 16, 768) #Added: hidden_states_for_dpt
+
+    depth_maps = feat_extractor.extract_depth_from_features(hidden_states_for_dpt) # (T, 1, H', W') extract depth from hidden states
+    depth_maps = (depth_maps - depth_maps.mean()) / (depth_maps.std() + 1e-6) #Normalzing depth similar to dino features, so that clustering is not skewed by scale differences.
+    depth_maps = rearrange(depth_maps, 't 1 h w -> t h w') # (T, H', W')
+    depth_maps = depth_maps.unsqueeze(-1) # (T, H_feat, W_feat, 1)
+    features_with_depth = torch.cat([dino_features, depth_maps], dim=-1) # shape (T, H_feat, W_feat, dino features +1)
 
      # Apply clustering for all frame frame features
+     #Clustering now considers both dino features and depth 
     if args.clustering_method == 'bipartite':
         feat_cluster_labels = get_temporal_bipartite_clusters(
-                                        dino_features, merge_ratio=args.merge_ratio,
+                                        features_with_depth, merge_ratio=args.merge_ratio,
+                                        # dino_features, merge_ratio=args.merge_ratio,
                                         num_iters=args.num_iters)
     elif args.clustering_method == 'kmeans':
         # vectorised kmeans implmented in feat_extractor class, using that.
         feat_cluster_labels, _ = feat_extractor.cluster_features(
-                            dino_features, method='kmeans',
+                            features_with_depth, method='kmeans',
+                            #dino_features, method='kmeans',
                             n_clusters=args.n_clusters, global_clustering=True,
                             use_torch=True
                         )
@@ -188,5 +197,27 @@ def get_points_from_clustering(args, video_frames, feat_extractor, debug_vis_roo
             make_frame_cluster_vis(video_frames, frame_id, feat_cluster_labels,
                                    debug_vis_root)
 
+    # Now we have the points in (x,y) format, we can get the depth for those points from the depth maps, and create (x,y,z) points for better tracking.
+    points_with_z_list = []
+    for t, points in enumerate(points_list):
+        if len(points) == 0:
+            points_with_z_list.append(torch.zeros((0, 3)))  # pad empty frames
+            continue
+        # points shape: (N_points, 2)
+        x, y = points[:, 0], points[:, 1]
+        # Get z from depth_maps (already normalized) at those locations
+        z = depth_maps[t, y.long(), x.long()]  # (N_points,)
+        points_with_z = torch.stack([x, y, z], dim=-1)  # (N_points, 3)
+        points_with_z_list.append(points_with_z)
 
-    return points_list, point_labels_list, component_labels_list
+    # Stack to tensor (T, N_max, 3) padded if needed
+    N_max = max([p.shape[0] for p in points_with_z_list])
+    points_with_z_padded = torch.stack([
+        torch.cat([p, torch.zeros((N_max - p.shape[0], 3))], dim=0) if p.shape[0] < N_max else p
+        for p in points_with_z_list
+    ])
+
+
+    #return points_list, point_labels_list, component_labels_list
+
+    return points_list, points_with_z_padded, point_labels_list, component_labels_list

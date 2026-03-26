@@ -52,7 +52,9 @@ def check_columns_in_df(df):
 
 def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
                     custom_fps=None):
-    """Extract points from a video and save them to a pickle file.
+    """Extract points from a video and save them to a pickle file. The points are extracted based on dino features and depth. 
+    Now the clustering is done on the combined feature space of dino features and depth, so that points are more semantically meaningful and also have depth information.
+    But cotracker still uses only (x,y) as 3D tracking might be complex.
 
     Args:
         args (argparse.Namespace): Arguments
@@ -87,8 +89,8 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
         time_start = time.time()
 
     base_point_info = get_points_from_clustering(
-        args, video_frames, feat_extractor, debug_vis_dump_root)
-    points_list, point_labels_list, component_labels_list = base_point_info
+        args, video_frames, feat_extractor, debug_vis_dump_root)  # Uses depth features in clustering now. 
+    points_list, points_with_z_padded, point_labels_list, component_labels_list = base_point_info
     queries_points, cluster_ids_all_frames = convert_points_for_tracking(
         points_list, point_labels_list, frames_id_dict=frames_id_dict,
         component_labels_list=component_labels_list,
@@ -127,6 +129,7 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
         'pred_visibility': torch.tensor(pred_visibility).bool(),
         'obj_ids': torch.tensor(cluster_ids_all_frames).long(),
         'point_queries': torch.tensor(point_queries).long(),
+        'point_coords': points_with_z_padded.float(), 
         **pt_obj_cluster_dict
     }
 
