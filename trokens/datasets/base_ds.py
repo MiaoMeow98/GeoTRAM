@@ -153,6 +153,11 @@ class BaseDataset(torch.utils.data.Dataset):
         pt_dict = pickle.load(open(feat_path, 'rb'))
         pred_tracks = pt_dict['pred_tracks'].squeeze(0)
         pred_visibility = pt_dict['pred_visibility'].squeeze(0)
+        if 'point_coords' in pt_dict:
+            point_coords = pt_dict['point_coords'].squeeze(0)
+        else:
+            point_coords = None
+
         if 'per_point_queries' in pt_dict:
             per_point_queries = pt_dict['per_point_queries']
         else:
@@ -214,16 +219,22 @@ class BaseDataset(torch.utils.data.Dataset):
             pred_tracks_to_take = pred_tracks[:, filtered_points]
             pred_visibility_to_take = pred_visibility[:, filtered_points]
             per_point_queries_to_take = per_point_queries[filtered_points]
+            if point_coords is not None:
+                point_coords_to_take = point_coords[:, filtered_points]
+            else:
+                point_coords_to_take = None
         else:
             pred_tracks_to_take = pred_tracks
             pred_visibility_to_take = pred_visibility
             per_point_queries_to_take = per_point_queries
             filtered_points = np.ones(num_points, dtype=bool)
+            point_coords_to_take = point_coords if point_coords is not None else None
 
         if pred_tracks_to_take.shape[1] == self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE:
             pred_tracks = pred_tracks_to_take
             pred_visibility = pred_visibility_to_take
             per_point_queries = per_point_queries_to_take
+            point_coords = point_coords_to_take
 
 
         else:
@@ -243,6 +254,10 @@ class BaseDataset(torch.utils.data.Dataset):
                                         dim=1)
             per_point_queries = np.concatenate([per_point_queries_to_take,
                                                 per_point_queries[random_indices]])
+            if point_coords is not None:
+                point_coords = torch.cat([point_coords_to_take, point_coords[:, random_indices]], dim=1)
+            else:
+                point_coords = None
 
         pt_query_mask = torch.ones_like(pred_visibility, dtype=torch.bool)
 
@@ -285,6 +300,8 @@ class BaseDataset(torch.utils.data.Dataset):
         metadata['pred_tracks'] = pt_to_take
         metadata['pred_visibility'] = pred_visibility
         metadata['pred_query_mask'] = pt_query_mask
+        if point_coords is not None:
+            metadata['point_coords'] = point_coords
 
         metadata['video_name'] = self._video_names[index]
         metadata['batch_label'] = batch_label
