@@ -89,7 +89,9 @@ def precompute_depth_for_video(video_path, output_dir, depth_model, args):
                 "reason": "video_load_failed",
             }
 
-        # video shape: (T, H, W, C) as float32
+        # video shape: (B, T, C, H, W) - remove batch dimension and rearrange to (T, H, W, C)
+        video = video[0]  # Remove batch dimension: (B, T, C, H, W) -> (T, C, H, W)
+        video = np.transpose(video, (0, 2, 3, 1))  # Rearrange: (T, C, H, W) -> (T, H, W, C)
         T, H, W, C = video.shape
 
         # Convert to uint8 for depth model
@@ -166,7 +168,7 @@ def main(args):
         "is_metrics": args.metric_depth,
         "device": "cuda" if torch.cuda.is_available() else "cpu",
     }
-    depth_model = DepthWrapper(config_dict=depth_config, use_env=False)
+    depth_model = DepthWrapper(config_dict=depth_config, use_env=True)
     print(f"✓ Depth model initialized: {args.encoder}\n")
 
     # Create output directory
