@@ -45,6 +45,8 @@ def generate_csv_from_directory(root_dir, dataset_name, output_csv):
     # Create dataframe
     data = {"video_path": videos, "dataset": [dataset_name] * len(videos)}
     df = pd.DataFrame(data)
+    # Extract video_name from video_path (filename without extension)
+    df["video_name"] = df["video_path"].apply(lambda x: Path(x).stem)
 
     # Save to CSV
     os.makedirs(os.path.dirname(output_csv) or ".", exist_ok=True)
@@ -89,6 +91,8 @@ def generate_csv_from_structure(root_dir, output_csv):
     # Create dataframe
     data = {"video_path": all_videos, "dataset": all_datasets}
     df = pd.DataFrame(data)
+    # Extract video_name from video_path (filename without extension)
+    df["video_name"] = df["video_path"].apply(lambda x: Path(x).stem)
 
     # Save to CSV
     os.makedirs(os.path.dirname(output_csv) or ".", exist_ok=True)
