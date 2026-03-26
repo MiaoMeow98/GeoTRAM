@@ -15,8 +15,12 @@ from trokens.models.branches.motion_blocks import (
     CrossMotionModule,
     HODMotionModule
 )
+from trokens.models.depth_head import DPTDepthHead
+
 from trokens.datasets.hod import get_orientation_hist
 from .build import MODEL_REGISTRY
+
+
 
 # pylint: disable=unused-argument,redefined-builtin
 
@@ -171,6 +175,9 @@ class Pointformer(nn.Module):
 
         self.spatial_pos_embed_drop = nn.Dropout(p=cfg.MF.POS_DROPOUT)
         self.layer_to_use = None
+
+        # z-depth projection for point coordinates (x,y,z)
+        self.z_proj = nn.Linear(1, self.embed_dim)
 
         # Initialize weights
         self.init_weights()
@@ -449,6 +456,16 @@ class Pointformer(nn.Module):
                 #Removing the extra added dim
                 sampled_feat = sampled_feat.squeeze(-2)
                 sampled_feat = rearrange(sampled_feat, '(b t) p d -> b t p d', t=num_frames)
+
+                # Add z-depth as extra feature via projection
+                if 'point_coords' in metadata and metadata['point_coords'] is not None:
+                    point_coords = metadata['point_coords']
+                    if point_coords.dim() == 3:
+                        point_coords = point_coords.unsqueeze(0)
+                    z = point_coords[..., 2:3].to(sampled_feat.dtype).to(sampled_feat.device)
+                    # Project scalar z to embedding dimension
+                    z_emb = self.z_proj(z)
+                    sampled_feat = sampled_feat + z_emb
 
             else:
                 sampled_feat = rearrange(feat_to_use, 'b t p q d -> b t (p q) d')
