@@ -21,7 +21,7 @@ from feat_extractor import feature_extract
 from get_semantic_points import get_points_from_clustering
 from new_video_loader import load_video_pyvideo_reader
 from omni_vis import vis_trail
-from depth_wrapper import DepthWrapper
+from trokens.models.depth_wrapper import DepthWrapper
 
 # set seeds
 torch.manual_seed(1234)
@@ -68,6 +68,8 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, de
         bool: True if the points were extracted, False otherwise
     """
     # load video for DINO feat extractor
+    if args.debug_mode:
+        print(f"Extracting points from video: {video_path}")
     vid_name = video_path.split('/')[-1].split('.')[0]
     debug_vis_dump_root = os.path.join(ds_dump_path, 'debug_vis', vid_name)
     feat_dump_path = os.path.join(ds_dump_path, 'feat_dump', f'{vid_name}.pkl')
@@ -75,6 +77,8 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, de
     if os.path.exists(feat_dump_path) and not args.rerun:
         return True
 
+    if args.debug_mode:
+        print(f"Loading video {video_path} for feature extraction")
     video_loaded, video_frames, frames_id_dict = load_video_pyvideo_reader(
         video_path, return_tensor=True, use_float=False,
         num_frames=args.num_frames_clustering, sample_all_frames=False,
@@ -86,6 +90,8 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, de
     video_frames = video_frames.cpu().numpy()
 
     if args.debug_mode:
+        print(f"Video loaded with shape {video_frames.shape} and frame id dict {frames_id_dict}")
+        print(f"Extracting points from video ")
         time_start = time.time()
 
     base_point_info = get_points_from_clustering(
@@ -240,6 +246,8 @@ if __name__ == "__main__":
     
     parser.add_argument("--save_depth_maps", action="store_true",
                         help="Save raw depth maps to pickle file (memory intensive)")
+    parser.add_argument("--device", type=str, default=None,
+                        help="Device to use for computation (cuda or cpu)")
 
     args = parser.parse_args()
 
@@ -252,12 +260,13 @@ if __name__ == "__main__":
     else:
         raise ValueError(f"Invalid clustering method: {args.clustering_method}")
     df = pd.read_csv(args.csv_path)
+    if len(df) == 0:
+        raise ValueError(f"No videos found in the csv file: {args.csv_path}")
     check_columns_in_df(df)
     if args.debug_mode:
-        df = df[df['video_name'] == '27k-12-1-2|P1|6116|6514.mp4']
         args.rerun = True
         args.make_vis = True
-        # df = df.iloc[:1]  # just running on the first sample for debugging
+        df = df.iloc[:1]  # just running on the first sample for debugging
 
     dump_name = f'cotracker3_{CLUSTER_STR}_fr_{args.num_frames_clustering}'
     if args.merge_ratio != 25 or args.num_iters != 11:  # if not default then add to dump name
@@ -268,7 +277,7 @@ if __name__ == "__main__":
         dump_name += f'_fps_{args.fps}'
 
     # base_featpath = '/fs/cfar-pro jects/actionloc/shirley/sam_based_debug/somethingv2'
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu") if args.device is None else torch.device(args.device)
     setattr(args, 'device', device)
     cotracker = torch.hub.load("facebookresearch/co-tracker", "cotracker3_offline").to(device)
     feat_extractor = feature_extract()
@@ -298,5 +307,12 @@ if __name__ == "__main__":
         video_uniq_id = video_path.split('/')[-1].split('.')[0]
         feat_dump_name = f'{video_uniq_id}'
         ds_dump_path = os.path.join(args.base_feat_path, dump_name, dataset)
-        extract_points(args, cotracker, feat_extractor, depth_model, video_path, ds_dump_path,
-                        custom_fps=custom_fps)
+        extract_points(
+            args=args, 
+            cotracker=cotracker, 
+            feat_extractor=feat_extractor, 
+            depth_model=depth_model, 
+            video_path=video_path, 
+            ds_dump_path=ds_dump_path,
+            custom_fps=custom_fps
+        )

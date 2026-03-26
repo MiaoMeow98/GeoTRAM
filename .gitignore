@@ -38,3 +38,4 @@ notebooks/paper_plot_stuff/tats_csvs/ssv2_small_accuracy_per_class.csv
 notebooks/vis_stuff/vis_to_save*/
 
 *.out
+precompute_output

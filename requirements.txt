@@ -31,3 +31,6 @@ tqdm
 psutil
 fvcore
 iopath
+
+av
+easydict

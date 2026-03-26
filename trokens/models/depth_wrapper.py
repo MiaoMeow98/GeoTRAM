@@ -55,8 +55,8 @@ class DepthWrapper:
 
         checkpoint_path = (
             self.checkpoint_path
-            if self.checkpoint_path
-            else f"{Path(__file__).parent.parent}/vda_repo/checkpoints/{checkpoint_name}_{self.encoder}.pth"
+            if self.checkpoint_path and os.path.exists(self.checkpoint_path)
+            else f"{Path(__file__).parent.parent.parent}/vda_repo/checkpoints/{checkpoint_name}_{self.encoder}.pth"
         )
 
         if not Path(checkpoint_path).exists():

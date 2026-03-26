@@ -33,7 +33,7 @@ def build_depth_model(args):
         "max_res": args.max_res,
         "fp32": args.fp32,
         "is_metrics": args.metric_depth,
-        "device": "cuda" if torch.cuda.is_available() else "cpu",
+        "device": args.device if args.device is not None else ("cuda" if torch.cuda.is_available() else "cpu"),
     }
     return DepthWrapper(config_dict=depth_config)
 
@@ -239,4 +239,6 @@ if __name__ == "__main__":
         help="Recompute depths even if already precomputed",
     )
 
+    parser.add_argument("--device", type=str, default=None,
+                        help="Device to use for computation (cuda or cpu)")
     main(parser.parse_args())
