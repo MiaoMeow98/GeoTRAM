@@ -11,11 +11,16 @@ if vda_path not in sys.path:
     sys.path.insert(0, vda_path)
 
 try:
-    from vda_repo.video_depth_anything.video_depth import VideoDepthAnything
+    from video_depth_anything.video_depth import VideoDepthAnything
 
     print("Successfully loaded VideoDepthAnything with local submodule utils!")
 except ImportError as e:
     print(f"Import failed: {e}")
+    print(f"vda_path added to sys.path: {vda_path}")
+    print(f"sys.path: {sys.path[:3]}")
+    raise RuntimeError(
+        f"Failed to import VideoDepthAnything from {vda_path}: {e}"
+    )
 
 
 class DepthWrapper:
