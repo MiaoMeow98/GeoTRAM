@@ -1,13 +1,9 @@
-import os
-
-from requests import patch
 import torch
 import torch.nn.functional as F
 import torch.nn as nn
 from pathlib import Path
 from vda_repo.video_depth_anything.video_depth import VideoDepthAnything
-from collections import defaultdict
-from einops import rearrange, repeat
+from einops import rearrange
 
 class DepthWrapper:
     """
@@ -72,7 +68,7 @@ class DepthWrapper:
     def generate_depth_map(self, frames, target_fps=-1):
         """ Generate depth maps for video frames.
         Args:
-            frames (list or np.ndarray) [T, H, W, 3]
+            frames (list or np.ndarray) [T, H, W, C]
             target_fps (int): Target FPS. -1 means original FPS 
         Returns:
             depths (torch.Tensor): Depth maps of shape [T, H, W]
@@ -90,28 +86,33 @@ class DepthWrapper:
         return depths, actual_fps
 
     def generate_depth_map_batch(self, x):
-        """ Get VideoDepthAnything depth maps for a batch of frame sequences.
+        """Get depth maps for a batch of frame sequences.
         Args:
-            x (torch.Tensor): Input features of shape [BS, T, C, H, W]
+            x (torch.Tensor | np.ndarray): Input of shape [BS, T, C, H, W]
         Returns:
-            torch.Tensor: VDA depth maps of shape [BS, T, H, W]
+            torch.Tensor: Depth maps of shape [BS, T, H, W]
             torch.Tensor: Actual FPS values used for each sequence, shape [BS]
         """
-        batch_size, num_frames, channel, height, width = x.shape
+        x = torch.as_tensor(x)
+        if x.ndim == 4:
+            x = x.unsqueeze(0)
+        if x.ndim != 5:
+            raise ValueError(f"Expected [B, T, C, H, W] input, got shape {tuple(x.shape)}")
+
         depths_list = []
         fps_list = []
 
-        for frames in x: # frames [T, C, H, W]
-            frames = frames.permute(0, 2, 3, 1).cpu().numpy() # [T, H, W, C]
+        for frames in x:
+            frames = frames.permute(0, 2, 3, 1).cpu().numpy()
             depths, actual_fps = self.generate_depth_map(frames)
-            depths_list.append(torch.as_tensor(depths, device=self.device)) # [T, H, W]
+            depths_list.append(torch.as_tensor(depths, device=self.device))
             fps_list.append(actual_fps)
 
-        depth_maps = torch.stack(depths_list, dim=0) # [BS, T, H, W]
-        fps_tensor = torch.tensor(fps_list, device=self.device) # [BS]
+        depth_maps = torch.stack(depths_list, dim=0)
+        fps_tensor = torch.tensor(fps_list, device=self.device)
         return depth_maps, fps_tensor
 
-    def sample_depth_at_tracks(self, depth_maps, pred_tracks, feat_extract_mode = None, dino_patch_size = 16):
+    def sample_depth_at_tracks_patch_version(self, depth_maps, pred_tracks, feat_extract_mode = None, dino_patch_size = 16):
         """ Sample depth values at tracked point coordinates + surrounding grid of [patch_size x patch_size]. 
         Args:
             depth_maps (torch.Tensor or np.ndarray): Depth maps of shape (T, H, W)
@@ -119,6 +120,9 @@ class DepthWrapper:
         Returns:
             depth_tokens (torch.Tensor): Sampled depth values of shape (T, N, 1)
         """ 
+        depth_maps = torch.as_tensor(depth_maps, dtype=torch.float32, device=self.device)
+        pred_tracks = torch.as_tensor(pred_tracks, dtype=torch.float32, device=self.device)
+        
         self.feat_extract_mode = feat_extract_mode if feat_extract_mode else self.feat_extract_mode
         P = dino_patch_size if dino_patch_size else self.dino_patch_size # P
         
@@ -157,8 +161,32 @@ class DepthWrapper:
         sampled_depth = rearrange(sampled_depth, '(b t) n pp -> b t n pp', b=bs, t=num_frames) # [BS, T, N, P*P]
         return sampled_depth # [B,T,N,P*P]
 
+    def sample_depth_at_tracks(self, depth_maps, pred_tracks, pred_visibility):
+        depth_maps = torch.as_tensor(depth_maps, dtype=torch.float32, device=self.device)
+        pred_tracks = torch.as_tensor(pred_tracks, dtype=torch.float32, device=self.device)
+        pred_visibility = torch.as_tensor(pred_visibility, dtype=torch.float32, device=self.device)
+
+        T, H, W = depth_maps.shape
+        T_tracks, N, _ = pred_tracks.shape
+        assert T == T_tracks, f"Time mismatch: {T} vs {T_tracks}"
+
+        depth_maps = depth_maps.unsqueeze(1)        # (T, 1, H, W)
+        grid = pred_tracks.unsqueeze(1)             # (T, 1, N, 2)
+
+        sampled = F.grid_sample(
+            depth_maps,
+            grid,
+            align_corners=True,
+            mode="bilinear",
+            padding_mode="zeros",
+        )  # (T, 1, 1, N)
+
+        sampled = sampled.squeeze(1).squeeze(1)     # (T, N)
+
+        sampled = sampled * pred_visibility
+        return sampled.unsqueeze(-1)                # (T, N, 1)
+
     def get_config(self):
-        """Return current configuration as dictionary."""
         return {
             "encoder": self.encoder,
             "input_size": self.input_size,
@@ -168,8 +196,10 @@ class DepthWrapper:
             "focal_length_x": self.focal_length_x,
             "focal_length_y": self.focal_length_y,
             "device": self.device,
+            "checkpoint_path": self.checkpoint_path,
+            "feat_extract_mode": self.feat_extract_mode,
         }
-
+        
 class DepthEmbedder(torch.nn.Module):
     def __init__(self, config_dict, dino_dim=None, project_to_dino_dim=False):
         super().__init__()

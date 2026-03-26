@@ -507,7 +507,7 @@ class Pointformer(nn.Module):
                 self.point_grid_size = int(sampled_feat.shape[2] ** 0.5)
                 
             if self.cfg.POINT_INFO.ENABLE and self.cfg.MODEL.USE_DEPTH:
-                sampled_depth_feat = self.depth_wrapper.sample_depth_at_tracks(
+                sampled_depth_feat = self.depth_wrapper.sample_depth_at_tracks_patch_version(
                     depth_maps, 
                     metadata['pred_tracks'],
                     feat_extract_mode=self.cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE,

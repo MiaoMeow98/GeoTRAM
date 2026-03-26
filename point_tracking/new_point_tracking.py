@@ -135,12 +135,12 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, de
         
         # Sample depth at tracked point coordinates
         depth_tokens = depth_model.sample_depth_at_tracks(
-            depth_maps, pred_tracks, pred_visibility
-        )  # (T, N, 1)
+            depth_maps, pred_tracks, pred_visibility, feat_extract_mode='bilinear', dino_patch_size=16
+        )  # (T, N, 1) 
         
         # Optionally save raw depth maps
         if args.save_depth_maps:
-            depth_maps_torch = torch.tensor(depth_maps).half()  # (T, H, W)
+            depth_maps = torch.tensor(depth_maps).half()  # (T, H, W)
     
     if args.debug_mode:
         time_end = time.time()
@@ -159,8 +159,8 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, de
         dump_dict['depth_features'] = depth_tokens.half()
         
         # Add raw depth maps if requested (memory intensive!)
-        if args.save_depth_maps and 'depth_maps_torch' in locals():
-            dump_dict['depth_maps'] = depth_maps_torch
+        if args.save_depth_maps and 'depth_maps' in locals():
+            dump_dict['depth_maps'] = depth_maps
 
     os.makedirs(os.path.dirname(feat_dump_path), exist_ok=True)
     pickle.dump(dump_dict, open(feat_dump_path, "wb"))
@@ -267,7 +267,7 @@ if __name__ == "__main__":
     if args.fps is not None:
         dump_name += f'_fps_{args.fps}'
 
-    # base_featpath = '/fs/cfar-projects/actionloc/shirley/sam_based_debug/somethingv2'
+    # base_featpath = '/fs/cfar-pro jects/actionloc/shirley/sam_based_debug/somethingv2'
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     setattr(args, 'device', device)
     cotracker = torch.hub.load("facebookresearch/co-tracker", "cotracker3_offline").to(device)
