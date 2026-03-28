@@ -139,10 +139,20 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, de
         # Generate depth maps from video
         depth_maps, _ = depth_model.generate_depth_map(video)  # (T, H, W)
         
+        # Normalize point coordinates for grid_sample with align_corners=True.
+        frame_height, frame_width = video.shape[1], video.shape[2]
+        pred_tracks_norm = pred_tracks.astype(np.float32).copy()
+        pred_tracks_norm[..., 0] = (
+            pred_tracks_norm[..., 0] / max(frame_width - 1, 1)
+        ) * 2.0 - 1.0
+        pred_tracks_norm[..., 1] = (
+            pred_tracks_norm[..., 1] / max(frame_height - 1, 1)
+        ) * 2.0 - 1.0
+        
         # Sample depth at tracked point coordinates
         depth_tokens = depth_model.sample_depth_at_tracks(
-            depth_maps, pred_tracks, pred_visibility, feat_extract_mode='bilinear', dino_patch_size=16
-        )  # (T, N, 1) 
+            depth_maps, pred_tracks_norm, pred_visibility
+        )  # (T, N, 1)
         
         # Optionally save raw depth maps
         if args.save_depth_maps:
@@ -154,6 +164,7 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, de
 
     dump_dict = {
         'pred_tracks': torch.tensor(pred_tracks).half(),
+        'pred_tracks_norm': torch.tensor(pred_tracks_norm).half() if args.use_depth else None,
         'pred_visibility': torch.tensor(pred_visibility).bool(),
         'obj_ids': torch.tensor(cluster_ids_all_frames).long(),
         'point_queries': torch.tensor(point_queries).long(),

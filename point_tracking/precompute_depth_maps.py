@@ -2,6 +2,7 @@
 import argparse
 import os
 import pickle
+from collections import OrderedDict
 from pathlib import Path
 
 import pandas as pd
@@ -25,7 +26,6 @@ def check_csv_format(csv_path):
             )
     return df
 
-
 def build_depth_model(args):
     depth_config = {
         "encoder": args.encoder,
@@ -34,6 +34,7 @@ def build_depth_model(args):
         "fp32": args.fp32,
         "is_metrics": args.metric_depth,
         "device": args.device if args.device is not None else ("cuda" if torch.cuda.is_available() else "cpu"),
+        "max_videos_per_forward": args.model_batch_size,
     }
     return DepthWrapper(config_dict=depth_config)
 
@@ -85,12 +86,15 @@ def save_depth_result(item, depth_maps, actual_fps, output_dir):
     }
 
 
-def process_batch(batch_items, depth_model, output_dir):
+def process_batch(batch_items, depth_model, output_dir, target_fps=-1):
     if not batch_items:
         return []
 
     video_batch = torch.stack([item["tensor"] for item in batch_items], dim=0)
-    depth_maps_batch, actual_fps_batch = depth_model.generate_depth_map_batch(video_batch)
+    depth_maps_batch, actual_fps_batch = depth_model.generate_depth_map_batch_adapted(
+        video_batch,
+        target_fps=target_fps,
+    )
 
     results = []
     for item, depth_maps, actual_fps in zip(
@@ -100,21 +104,14 @@ def process_batch(batch_items, depth_model, output_dir):
     return results
 
 
-def flush_batch(batch_items, results, depth_model, output_dir):
-    if not batch_items:
-        return []
-    results.extend(process_batch(batch_items, depth_model, output_dir))
-    return []
-
-
 def main(args):
     df = check_csv_format(args.input_csv)
     depth_model = build_depth_model(args)
     os.makedirs(args.output_dir, exist_ok=True)
 
     results = []
-    pending_batch = []
-    pending_shape = None
+    pending_batches = OrderedDict()
+    target_fps = args.fps if args.fps is not None else -1
 
     for _, row in tqdm(df.iterrows(), total=len(df), desc="Precomputing depth"):
         video_path = row["video_path"]
@@ -148,18 +145,32 @@ def main(args):
             continue
 
         item_shape = tuple(item["tensor"].shape)
-        if pending_batch and (
-            item_shape != pending_shape or len(pending_batch) >= args.batch_size
-        ):
-            pending_batch = flush_batch(
-                pending_batch, results, depth_model, args.output_dir
+        batch_items = pending_batches.setdefault(item_shape, [])
+        batch_items.append(item)
+
+        if len(batch_items) >= args.batch_size:
+            batch_items = pending_batches.pop(item_shape, [])
+            if batch_items:
+                results.extend(
+                    process_batch(
+                        batch_items,
+                        depth_model,
+                        args.output_dir,
+                        target_fps=target_fps,
+                    )
+                )
+
+    for shape_key in list(pending_batches.keys()):
+        batch_items = pending_batches.pop(shape_key, [])
+        if batch_items:
+            results.extend(
+                process_batch(
+                    batch_items,
+                    depth_model,
+                    args.output_dir,
+                    target_fps=target_fps,
+                )
             )
-            pending_shape = None
-
-        pending_batch.append(item)
-        pending_shape = item_shape
-
-    flush_batch(pending_batch, results, depth_model, args.output_dir)
 
     results_df = pd.DataFrame(results)
     output_csv = os.path.join(args.output_dir, "depth_precompute_manifest.csv")
@@ -239,6 +250,16 @@ if __name__ == "__main__":
         help="Recompute depths even if already precomputed",
     )
 
-    parser.add_argument("--device", type=str, default=None,
-                        help="Device to use for computation (cuda or cpu)")
+    parser.add_argument(
+        "--device", 
+        type=str, 
+        default=None,
+        help="Device to use for computation (cuda or cpu)"
+    )
+    parser.add_argument(
+        "--model-batch-size",
+        type=int,
+        default=None,
+        help="Maximum number of videos to send through the depth model at once",
+    )
     main(parser.parse_args())
