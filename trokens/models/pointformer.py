@@ -467,6 +467,10 @@ class Pointformer(nn.Module):
                     )
                 else:
                     depth_maps, _ = self.depth_wrapper.generate_depth_map_batch(x)
+                    # this handles batch, but is serial in nature
+                    #generate_depth_map_batch_adapted is true batched processing, BUT
+                    # it can OOM if the bs is too big so should start with the
+                    # generate_depth_map_batch version 
             
             if self.cfg.MF.USE_BASE_POS_EMBED:
                 feat_to_use = self.add_st_pos_embeddings(feat_to_use)

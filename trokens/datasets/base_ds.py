@@ -247,11 +247,19 @@ class BaseDataset(torch.utils.data.Dataset):
                             if isinstance(depth_maps, torch.Tensor):
                                 depth_maps = depth_maps.numpy()
                             
-                            # Sample depth at tracked coordinates using utility function
+                            # Normalize for grid_sample with align_corners=True.
+                            pred_tracks_norm = pred_tracks.clone().float()
+                            pred_tracks_norm[..., 0] = (
+                                pred_tracks_norm[..., 0] / max(max_x - 1, 1)
+                            ) * 2.0 - 1.0
+                            pred_tracks_norm[..., 1] = (
+                                pred_tracks_norm[..., 1] / max(max_y - 1, 1)
+                            ) * 2.0 - 1.0
+                            
                             device = 'cuda' if torch.cuda.is_available() else 'cpu'
                             depth_features = sample_depth_at_tracks(
                                 depth_maps,
-                                pred_tracks.numpy(),
+                                pred_tracks_norm.numpy(),
                                 pred_visibility.numpy(),
                                 device=device
                             )  # [T, N, 1]
