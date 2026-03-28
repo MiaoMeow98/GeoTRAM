@@ -215,3 +215,201 @@ class VideoDepthAnything(nn.Module):
         depth_list = depth_list_aligned
 
         return np.stack(depth_list[:org_video_len], axis=0), target_fps
+
+    def infer_video_depth_batch(
+        self,
+        frames,
+        target_fps,
+        input_size=518,
+        device="cuda",
+        fp32=False,
+        max_videos_per_forward=None,
+    ):
+        frames = torch.as_tensor(frames)
+        if frames.ndim == 4:
+            frames = frames.unsqueeze(0)
+        if frames.ndim != 5:
+            raise ValueError(
+                f"Expected input of shape [B, T, C, H, W], got {tuple(frames.shape)}"
+            )
+
+        frames = frames.detach()
+        if not frames.is_floating_point():
+            frames = frames.to(torch.float32) / 255.0
+        else:
+            frames = frames.to(torch.float32)
+            if frames.min() < 0.0:
+                mean = torch.tensor(
+                    [0.48145466, 0.4578275, 0.40821073],
+                    device=frames.device,
+                    dtype=frames.dtype,
+                ).view(1, 1, 3, 1, 1)
+                std = torch.tensor(
+                    [0.26862954, 0.26130258, 0.27577711],
+                    device=frames.device,
+                    dtype=frames.dtype,
+                ).view(1, 1, 3, 1, 1)
+                frames = frames * std + mean
+            elif frames.max() > 1.5:
+                frames = frames / 255.0
+        frames = frames.clamp_(0.0, 1.0)
+
+        batch_size, num_frames, _, frame_height, frame_width = frames.shape
+        ratio = max(frame_height, frame_width) / min(frame_height, frame_width)
+        if (
+            ratio > 1.78
+        ):  # we recommend to process video with ratio smaller than 16:9 due to memory limitation
+            input_size = int(input_size * 1.777 / ratio)
+            input_size = round(input_size / 14) * 14
+
+        transform = Compose(
+            [
+                Resize(
+                    width=input_size,
+                    height=input_size,
+                    resize_target=False,
+                    keep_aspect_ratio=True,
+                    ensure_multiple_of=14,
+                    resize_method="lower_bound",
+                    image_interpolation_method=cv2.INTER_CUBIC,
+                ),
+                NormalizeImage(
+                    mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
+                ),
+                PrepareForNet(),
+            ]
+        )
+
+        frames_np = (
+            frames.permute(0, 1, 3, 4, 2)
+            .contiguous()
+            .cpu()
+            .numpy()
+            .astype(np.float32, copy=False)
+        )
+        
+        processed = []
+        for video in frames_np:
+            processed_frames = [
+                torch.from_numpy(transform({"image": frame})["image"])
+                for frame in video
+            ]
+            processed.append(torch.stack(processed_frames, dim=0))
+        processed = torch.stack(processed, dim=0)
+
+        frame_step = INFER_LEN - OVERLAP
+        append_frame_len = (
+            (frame_step - (num_frames % frame_step)) % frame_step
+            + (INFER_LEN - frame_step)
+        )
+        if append_frame_len:
+            pad_frames = processed[:, -1:].expand(-1, append_frame_len, -1, -1, -1)
+            processed = torch.cat([processed, pad_frames], dim=1)
+
+        device = torch.device(device)
+        device_type = device.type
+        micro_batch_size = max_videos_per_forward or batch_size
+        micro_batch_size = max(1, min(batch_size, int(micro_batch_size)))
+        batch_starts = list(range(0, batch_size, micro_batch_size))
+        depth_chunks = []
+        prev_inputs = [None] * len(batch_starts)
+        for frame_id in range(0, num_frames, frame_step):
+            window_depth_chunks = []
+            for chunk_idx, batch_start in enumerate(batch_starts):
+                batch_end = min(batch_start + micro_batch_size, batch_size)
+                cur_input = processed[batch_start:batch_end, frame_id : frame_id + INFER_LEN].to(
+                    device, non_blocking=True
+                )
+                if prev_inputs[chunk_idx] is not None:
+                    cur_input[:, :OVERLAP] = prev_inputs[chunk_idx][:, KEYFRAMES]
+
+                try:
+                    with torch.no_grad():
+                        with torch.autocast(
+                            device_type=device_type,
+                            enabled=(device_type != "cpu" and not fp32),
+                        ):
+                            depth = self(cur_input)
+                except torch.OutOfMemoryError as exc:
+                    raise torch.OutOfMemoryError(
+                        "VideoDepthAnything ran out of memory. "
+                        f"Reduce max_videos_per_forward (currently {micro_batch_size}), "
+                        "lower --batch-size, or disable --fp32."
+                    ) from exc
+
+                chunk_batch_size = batch_end - batch_start
+                depth = F.interpolate(
+                    depth.reshape(chunk_batch_size * INFER_LEN, 1, depth.shape[-2], depth.shape[-1]),
+                    size=(frame_height, frame_width),
+                    mode="bilinear",
+                    align_corners=True,
+                ).view(chunk_batch_size, INFER_LEN, frame_height, frame_width)
+
+                window_depth_chunks.append(depth.cpu())
+                prev_inputs[chunk_idx] = cur_input
+
+            depth_chunks.append(torch.cat(window_depth_chunks, dim=0))
+
+        del processed, frames_np
+        gc.collect()
+
+        depth_maps = []
+        for batch_idx in range(batch_size):
+            depth_list = []
+            for chunk in depth_chunks:
+                depth_list.extend(chunk[batch_idx].numpy())
+            aligned_depths = self._align_depth_sequence(depth_list)
+            depth_maps.append(
+                torch.from_numpy(np.stack(aligned_depths[:num_frames], axis=0))
+            )
+
+        depth_maps = torch.stack(depth_maps, dim=0).to(device)
+        fps_value = target_fps if target_fps is not None else -1
+        fps_tensor = torch.full((batch_size,), int(fps_value), device=device)
+        return depth_maps, fps_tensor
+    
+    def _align_depth_sequence(self, depth_list):
+        """Align overlapping VDA windows back into a single sequence."""
+        depth_list_aligned = []
+        ref_align = []
+        align_len = OVERLAP - INTERP_LEN
+        kf_align_list = KEYFRAMES[:align_len]
+
+        for frame_id in range(0, len(depth_list), INFER_LEN):
+            if len(depth_list_aligned) == 0:
+                depth_list_aligned += depth_list[:INFER_LEN]
+                for kf_id in kf_align_list:
+                    ref_align.append(depth_list[frame_id + kf_id])
+            else:
+                curr_align = [depth_list[frame_id + i] for i in range(len(kf_align_list))]
+
+                if self.metric:
+                    scale, shift = 1.0, 0.0
+                else:
+                    scale, shift = compute_scale_and_shift(
+                        np.concatenate(curr_align),
+                        np.concatenate(ref_align),
+                        np.ones_like(np.concatenate(ref_align), dtype=bool),
+                    )
+
+                pre_depth_list = depth_list_aligned[-INTERP_LEN:]
+                post_depth_list = depth_list[frame_id + align_len : frame_id + OVERLAP]
+                for i in range(len(post_depth_list)):
+                    post_depth_list[i] = post_depth_list[i] * scale + shift
+                    post_depth_list[i][post_depth_list[i] < 0] = 0
+                depth_list_aligned[-INTERP_LEN:] = get_interpolate_frames(
+                    pre_depth_list, post_depth_list
+                )
+
+                for i in range(OVERLAP, INFER_LEN):
+                    new_depth = depth_list[frame_id + i] * scale + shift
+                    new_depth[new_depth < 0] = 0
+                    depth_list_aligned.append(new_depth)
+
+                ref_align = ref_align[:1]
+                for kf_id in kf_align_list[1:]:
+                    new_depth = depth_list[frame_id + kf_id] * scale + shift
+                    new_depth[new_depth < 0] = 0
+                    ref_align.append(new_depth)
+
+        return depth_list_aligned
