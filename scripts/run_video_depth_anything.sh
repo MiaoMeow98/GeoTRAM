@@ -5,6 +5,7 @@
 #SBATCH --mem=1gb                     # Job memory request
 #SBATCH --mail-type=FAIL          # email status changes (NONE, BEGIN, END, FAIL, ALL)
 #SBATCH --time=1:00:00                # time limit 1h
+#SBATCH --partition=main,students
 cd ../vda_repo
 hostname
 module load nvidia/cuda-10.1 

@@ -8,6 +8,23 @@ import numpy as np
 from video_reader import PyVideoReader # pip install video-reader-rs
 
 
+def _to_batched_frames(frames, return_tensor=False, device=None):
+    """Convert decoded frames from T,H,W,C to B,T,C,H,W."""
+    if len(frames) == 0:
+        raise ValueError("No frames could be decoded from the video")
+
+    frames = frames[None]  # B,T,H,W,C
+    frames = np.transpose(frames, (0, 1, 4, 2, 3))  # B,T,C,H,W
+
+    if return_tensor:
+        frames = torch.from_numpy(frames)
+        if torch.isnan(frames).any() or torch.isinf(frames).any():
+            raise ValueError("Frames contain NaNs or Infs")
+        if device is not None:
+            frames = frames.to(device)
+    return frames
+
+
 def load_video_pyvideo_reader(vid_path, return_tensor=False, device=None,
                               use_float=False, num_frames=8,
                               sample_all_frames=False, fps=None,
@@ -69,27 +86,38 @@ def load_video_pyvideo_reader(vid_path, return_tensor=False, device=None,
         frame_id_dict = None
 
     # Read frames
-    frames = vr.get_batch(frame_indices)  # T,H,W,C
+    try:
+        frames = vr.get_batch(frame_indices)  # T,H,W,C
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        print(
+            f"PyVideoReader failed on {vid_path}: {exc}. "
+            "Falling back to PyAV decoding."
+        )
+        return load_video(
+            vid_path,
+            return_tensor=return_tensor,
+            device=device,
+            use_float=use_float,
+            num_frames=num_frames,
+            sample_all_frames=sample_all_frames,
+            fps=fps,
+            seg_start_time=seg_start_time,
+            seg_end_time=seg_end_time,
+        )
 
     # Convert to float if needed
     if use_float:
         frames = frames.astype(np.float32)
 
-    # Add batch dimension and rearrange to B,T,C,H,W
-    frames = frames[None]  # B,T,H,W,C
-    frames = np.transpose(frames, (0, 1, 4, 2, 3))  # B,T,C,H,W
-
-    if return_tensor:
-        frames = torch.from_numpy(frames)
-        if torch.isnan(frames).any() or torch.isinf(frames).any():
-            raise ValueError("Frames contain NaNs or Infs")
-        if device is not None:
-            frames = frames.to(device)
+    frames = _to_batched_frames(
+        frames, return_tensor=return_tensor, device=device
+    )
     return True, frames, frame_id_dict
 
 
 def load_video(vid_path, return_tensor=False, device=None, use_float=False,
-               num_frames=8, sample_all_frames=False, fps=None):
+               num_frames=8, sample_all_frames=False, fps=None,
+               seg_start_time=None, seg_end_time=None):
     '''
     load video from webm file with regular interval sampling.
     Args:
@@ -115,13 +143,20 @@ def load_video(vid_path, return_tensor=False, device=None, use_float=False,
     # Get video stream
     stream = container.streams.video[0]
     original_fps = float(stream.average_rate)
+    start_pts = None if seg_start_time is None else int(seg_start_time * original_fps)
+    end_pts = None if seg_end_time is None else int(seg_end_time * original_fps)
 
     frames = []
     if fps is not None:
         # Calculate frame interval based on desired fps
-        interval = int(round(original_fps / fps))
+        interval = max(1, int(round(original_fps / fps)))
         frame_count = 0
         for frame in container.decode(video=0):
+            if start_pts is not None and frame_count < start_pts:
+                frame_count += 1
+                continue
+            if end_pts is not None and frame_count > end_pts:
+                break
             if frame_count % interval == 0:
                 # Convert to RGB numpy array
                 frame = frame.to_ndarray(format='rgb24')
@@ -131,7 +166,11 @@ def load_video(vid_path, return_tensor=False, device=None, use_float=False,
             frame_count += 1
     else:
         # Original behavior without fps control
-        for frame in container.decode(video=0):
+        for frame_count, frame in enumerate(container.decode(video=0)):
+            if start_pts is not None and frame_count < start_pts:
+                continue
+            if end_pts is not None and frame_count > end_pts:
+                break
             frame = frame.to_ndarray(format='rgb24')
             if use_float:
                 frame = frame.astype(np.float32)
@@ -140,9 +179,6 @@ def load_video(vid_path, return_tensor=False, device=None, use_float=False,
     total_frames = len(frames)
     container.close()
 
-    # Stack frames into a single array and rearrange dimensions
-    frames = np.stack(frames)[None]  # B,T,H,W,C
-    frames = np.transpose(frames, (0, 1, 4, 2, 3))  # B,T,C,H,W
     frame_id_dict = None
 
     if not sample_all_frames:
@@ -153,11 +189,13 @@ def load_video(vid_path, return_tensor=False, device=None, use_float=False,
             num_frames = total_frames  # Set num_frames to total_frames
         # Calculate indices for uniformly sampled frames
         frame_indices = np.linspace(0, total_frames-1, num_frames, dtype=int)
-        frames = frames[:, frame_indices]  # (1, T, C, H, W)
+        frames = np.stack(frames)[frame_indices]
         frame_id_dict = {i: frame_indices[i] for i in range(num_frames)}
+    else:
+        frames = np.stack(frames)
 
-    breakpoint()
-    if return_tensor:
-        frames = torch.from_numpy(frames).to(device)
+    frames = _to_batched_frames(
+        frames, return_tensor=return_tensor, device=device
+    )
 
     return True, frames, frame_id_dict

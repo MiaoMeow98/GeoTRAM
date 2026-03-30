@@ -3,7 +3,7 @@
 #SBATCH --constraint=l40
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=64G
-
+#SBATCH --partition=main,students
 
 # Set Config name (e.g., ssv2_small,ssv2_full, hmdb, k400, finegym)
 export CONFIG_TO_USE=ucf

@@ -223,6 +223,7 @@ def prepare_tracking_item(
     item = {
         "status": "pending_depth" if args.use_depth else "ready",
         "video": vid_name,
+        "video_path": video_path,
         "feat_dump_path": feat_dump_path,
         "gif_dump_path": gif_dump_path,
         "pred_tracks": pred_tracks,
@@ -281,6 +282,70 @@ def process_depth_batch(batch_items, depth_model):
 
     torch.cuda.empty_cache()
     return results
+
+
+def process_depth_item(item, depth_model):
+    """Depth inference for one video at a time."""
+    video_np = rearrange(
+        item["video_tensor"].cpu().numpy(),
+        "t c h w -> t h w c",
+    )
+    depth_maps, _ = depth_model.generate_depth_map(video_np)
+
+    height, width = depth_maps.shape[-2:]
+    pred_tracks_norm = item["pred_tracks"].astype(np.float32).copy()
+    pred_tracks_norm[..., 0] = (
+        pred_tracks_norm[..., 0] / max(width - 1, 1)
+    ) * 2.0 - 1.0
+    pred_tracks_norm[..., 1] = (
+        pred_tracks_norm[..., 1] / max(height - 1, 1)
+    ) * 2.0 - 1.0
+
+    depth_tokens = depth_model.sample_depth_at_tracks(
+        depth_maps,
+        pred_tracks_norm,
+        item["pred_visibility"],
+    )
+
+    item["pred_tracks_norm"] = pred_tracks_norm
+    save_tracking_result(
+        item,
+        depth_tokens=depth_tokens,
+        depth_maps=torch.as_tensor(depth_maps) if item["save_depth_maps"] else None,
+    )
+    item["video_tensor"] = None
+    torch.cuda.empty_cache()
+    return {"video": item["video"], "status": "saved"}
+
+
+def process_depth_batch_with_fallback(batch_items, depth_model):
+    """Try batched depth inference first, then degrade to per-video processing."""
+    try:
+        return process_depth_batch(batch_items, depth_model), []
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        print(
+            f"Depth batch failed for {len(batch_items)} videos: {exc}. "
+            "Falling back to one-video-at-a-time depth extraction."
+        )
+
+    results = []
+    failed_records = []
+    for item in batch_items:
+        try:
+            results.append(process_depth_item(item, depth_model))
+        except Exception as item_exc:  # pylint: disable=broad-exception-caught
+            item["video_tensor"] = None
+            print(f"Failed depth fallback on {item['video']}: {item_exc}")
+            failed_records.append(
+                {
+                    "video": item["video"],
+                    "video_path": item["video_path"],
+                    "stage": "depth_fallback",
+                    "reason": str(item_exc),
+                }
+            )
+
+    return results, failed_records
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -409,6 +474,7 @@ if __name__ == "__main__":
     saved_count = 0
     skipped_count = 0
     failed_count = 0
+    failed_records = []
 
     for _, vid_info_row in tqdm(df.iterrows(), total=len(df), desc="Point tracking"):
         dataset = vid_info_row["dataset"]
@@ -428,6 +494,14 @@ if __name__ == "__main__":
         except Exception as exc:  # pylint: disable=broad-exception-caught
             failed_count += 1
             print(f"Failed on {video_path}: {exc}")
+            failed_records.append(
+                {
+                    "video": os.path.splitext(os.path.basename(video_path))[0],
+                    "video_path": video_path,
+                    "stage": "prepare_tracking_item",
+                    "reason": str(exc),
+                }
+            )
             continue
 
         if item["status"] == "skipped":
@@ -435,6 +509,14 @@ if __name__ == "__main__":
             continue
         if item["status"] == "failed":
             failed_count += 1
+            failed_records.append(
+                {
+                    "video": item["video"],
+                    "video_path": item["video_path"],
+                    "stage": "prepare_tracking_item",
+                    "reason": item.get("reason", "unknown"),
+                }
+            )
             continue
         if item["status"] == "saved":
             saved_count += 1
@@ -446,12 +528,35 @@ if __name__ == "__main__":
 
         if len(batch_items) >= args.depth_batch_size:
             batch_items = pending_batches.pop(shape_key, [])
-            saved_count += len(process_depth_batch(batch_items, depth_model))
+            batch_results, batch_failed = process_depth_batch_with_fallback(
+                batch_items,
+                depth_model,
+            )
+            saved_count += len(batch_results)
+            failed_count += len(batch_failed)
+            failed_records.extend(batch_failed)
 
     if args.use_depth:
         for shape_key in list(pending_batches.keys()):
             batch_items = pending_batches.pop(shape_key, [])
-            saved_count += len(process_depth_batch(batch_items, depth_model))
+            batch_results, batch_failed = process_depth_batch_with_fallback(
+                batch_items,
+                depth_model,
+            )
+            saved_count += len(batch_results)
+            failed_count += len(batch_failed)
+            failed_records.extend(batch_failed)
+
+    if failed_records:
+        failure_report_path = os.path.join(
+            args.base_feat_path,
+            dump_name,
+            "failed_videos.csv",
+        )
+        failures_df = pd.DataFrame(failed_records).drop_duplicates()
+        failures_df.to_csv(failure_report_path, index=False)
+        print(f"Failure report saved to {failure_report_path}")
+        print(f"Failed unique videos: {failures_df['video_path'].nunique()}")
 
     print(f"Saved: {saved_count}")
     print(f"Skipped: {skipped_count}")

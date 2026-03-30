@@ -197,58 +197,62 @@ class DepthWrapper:
         """
             Each point on a trajectory gets a depth assigned.
         """
-        
         depth_maps = torch.as_tensor(depth_maps, dtype=torch.float32, device=self.device)
         pred_tracks = torch.as_tensor(pred_tracks, dtype=torch.float32, device=self.device)
         pred_visibility = torch.as_tensor(pred_visibility, dtype=torch.float32, device=self.device)
 
-        # T, H, W = depth_maps.shape
-        # T_tracks, N, _ = pred_tracks.shape
-        # assert T == T_tracks, f"Time mismatch: {T} vs {T_tracks}"
-        batched = len(depth_maps.shape) == 4
-        
-        if len(depth_maps.shape) == 4:
-            bs, T, H, W = depth_maps.shape
-        else:
-            bs, T, H, W = 1, *depth_maps.shape
-            depth_maps = depth_maps.unsqueeze(0)  
-            
-        if len(pred_tracks.shape) == 3:
-            T_tracks, N, _ = pred_tracks.shape
-        else:
-            T_tracks, N, _ = 1, *pred_tracks.shape
-            pred_tracks = pred_tracks.unsqueeze(0)
-            
-        if len(pred_visibility.shape) == 3:
-            T_vis, N_vis, _ = pred_visibility.shape
-        else:
-            T_vis, N_vis, _ = 1, *pred_visibility.shape
-            pred_visibility = pred_visibility.unsqueeze(0)
-            
-        assert T == T_tracks, f"Time mismatch: {T} vs {T_tracks}"
+        batched = depth_maps.ndim == 4
 
-        # depth_maps = depth_maps.unsqueeze(1)        # (T, 1, H, W)
-        # grid = pred_tracks.unsqueeze(1)             # (T, 1, N, 2)
-        
-        depth_maps = depth_maps.permute(1,0,2,3) # [T, B, H, W]   
-        grid = pred_tracks.permute(1,0,2,3) # (T, B, N, 2)
-        
+        if depth_maps.ndim == 3:
+            depth_maps = depth_maps.unsqueeze(0)
+        elif depth_maps.ndim != 4:
+            raise ValueError(
+                f"Expected depth_maps with 3 or 4 dims, got {tuple(depth_maps.shape)}"
+            )
+
+        if pred_tracks.ndim == 3:
+            pred_tracks = pred_tracks.unsqueeze(0)
+        elif pred_tracks.ndim != 4:
+            raise ValueError(
+                f"Expected pred_tracks with 3 or 4 dims, got {tuple(pred_tracks.shape)}"
+            )
+
+        if pred_visibility.ndim == 2:
+            pred_visibility = pred_visibility.unsqueeze(0)
+        elif pred_visibility.ndim != 3:
+            raise ValueError(
+                "Expected pred_visibility with 2 or 3 dims, "
+                f"got {tuple(pred_visibility.shape)}"
+            )
+
+        bs, T, H, W = depth_maps.shape
+        bs_tracks, T_tracks, N, _ = pred_tracks.shape
+        bs_vis, T_vis, N_vis = pred_visibility.shape
+
+        assert bs == bs_tracks == bs_vis, (
+            f"Batch mismatch: depth={bs}, tracks={bs_tracks}, vis={bs_vis}"
+        )
+        assert T == T_tracks == T_vis, (
+            f"Time mismatch: depth={T}, tracks={T_tracks}, vis={T_vis}"
+        )
+        assert N == N_vis, f"Point mismatch: tracks={N}, vis={N_vis}"
+
+        depth_maps = depth_maps.reshape(bs * T, 1, H, W)
+        grid = pred_tracks.reshape(bs * T, N, 1, 2)
+
         sampled = F.grid_sample(
             depth_maps,
             grid,
             align_corners=True,
             mode="bilinear",
             padding_mode="zeros",
-        )  # (T, B, 1, N)
+        )  # (B*T, 1, N, 1)
 
-        sampled = sampled.squeeze(2)     # (T, B, N)
-        samplesd = sampled.permute(1,0,2) # (B, T, N)
-        
+        sampled = sampled.squeeze(1).squeeze(-1).reshape(bs, T, N)
         sampled = sampled * pred_visibility
         if batched:
-            return sampled.unsqueeze(-1)                # (B, T, N, 1)
-        else:
-            return sampled.squeeze(0).unsqueeze(-1)    # (T, N, 1)
+            return sampled.unsqueeze(-1)
+        return sampled.squeeze(0).unsqueeze(-1)
 
     def get_config(self):
         return {

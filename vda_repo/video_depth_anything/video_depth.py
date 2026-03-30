@@ -87,6 +87,8 @@ class VideoDepthAnything(nn.Module):
     def infer_video_depth(
         self, frames, target_fps, input_size=518, device="cuda", fp32=False
     ):
+        device = torch.device(device)
+        device_type = device.type
         frame_height, frame_width = frames[0].shape[:2]
         ratio = max(frame_height, frame_width) / min(frame_height, frame_width)
         if (
@@ -145,7 +147,10 @@ class VideoDepthAnything(nn.Module):
                 cur_input[:, :OVERLAP, ...] = pre_input[:, KEYFRAMES, ...]
 
             with torch.no_grad():
-                with torch.autocast(device_type=device, enabled=(not fp32)):
+                with torch.autocast(
+                    device_type=device_type,
+                    enabled=(device_type != "cpu" and not fp32),
+                ):
                     depth = self.forward(
                         cur_input
                     )  # depth shape: [1, T, H, W]

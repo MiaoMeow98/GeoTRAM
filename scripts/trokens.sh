@@ -1,3 +1,8 @@
+#!/bin/bash
+#SBATCH --partition=main,students
+#SBATCH --gres=gpu:1
+#SBATCH --time=30:00:00
+
 export CONFIG_TO_USE=$1
 export NUM_GPUS=1
 export NUM_WORKERS=32
