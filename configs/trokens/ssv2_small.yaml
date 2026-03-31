@@ -88,7 +88,7 @@ MODEL:
     INPUT_SIZE: 518 # Input resolution 
     MAX_RES: 1280 # Maximum resolution
     FP32: False  # Use FP32 precision (default: FP16 for memory efficiency)
-    USE_METRIC_DEPTH: False # Use metric depth variant
+    IS_METRICS: False # Use metric depth variant
 TEST:
   ENABLE: True
   DATASET: Ssv2
@@ -96,7 +96,6 @@ TEST:
 DATA_LOADER:
   NUM_WORKERS: 4
   PIN_MEMORY: True
-
 
 
 

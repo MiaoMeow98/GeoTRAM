@@ -55,7 +55,7 @@ class BaseDataset(torch.utils.data.Dataset):
 
         self.cfg = cfg
         self.mode = mode
-
+        self.use_depth = cfg.MODEL.USE_DEPTH
 
         self._video_meta = {}
         self._num_retries = num_retries
@@ -266,7 +266,9 @@ class BaseDataset(torch.utils.data.Dataset):
                             has_depth = True
             except Exception as e:
                 logger.warning(f"Failed to load precomputed depth for {video_name}: {e}")
-        
+        else:
+            has_depth = False
+            
         if ((num_points > self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE) or
             (self.cfg.POINT_INFO.PT_FIX_SAMPLING_TRAIN) or
             (self.cfg.POINT_INFO.PT_FIX_SAMPLING_TEST)):

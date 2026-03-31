@@ -324,7 +324,7 @@ _C.MF.RANDOM_POINTS = False
 # Fusion options
 # -----------------------------------------------------------------------------
 _C.MODEL.FUSION = CfgNode()
-_C.MODEL.FUSION.TYPE = "concat"  # 'concat', 'add'
+_C.MODEL.FUSION.TYPE = "add"  # 'concat', 'add'
 _C.MODEL.FUSION.OUTPUT_DIM = None  
 # -----------------------------------------------------------------------------
 # Data options

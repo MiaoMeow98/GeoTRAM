@@ -39,3 +39,4 @@ notebooks/vis_stuff/vis_to_save*/
 
 *.out
 precompute_output
+datasets

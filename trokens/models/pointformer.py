@@ -431,6 +431,7 @@ class Pointformer(nn.Module):
             skip_feat_extractor = input_to_use['skip_feat_extractor']
         else:
             skip_feat_extractor = False
+            
         if 'skip_depth_extractor' in input_to_use:
             skip_depth_extractor = input_to_use['skip_depth_extractor']
         else:
@@ -440,10 +441,12 @@ class Pointformer(nn.Module):
             if skip_feat_extractor:
                 embed_dim = self.embed_dim
                 batch_size, num_frames = x.shape[:2]
-                feat_to_use = torch.randn(batch_size, num_frames,
-                                            int(self.num_patches**0.5),
-                                            int(self.num_patches**0.5),
-                                            embed_dim).to(x.device)
+                feat_to_use = torch.randn(
+                    batch_size, num_frames,
+                    int(self.num_patches**0.5),
+                    int(self.num_patches**0.5),
+                    embed_dim
+                ).to(x.device)
             else:
                 if self.cfg.MODEL.FEAT_EXTRACTOR == "dino":
                     feat_to_use = self.get_dino_features(x)
@@ -454,6 +457,7 @@ class Pointformer(nn.Module):
 
                 else:
                     raise NotImplementedError('Feature extractor not implemented')
+            
             depth_maps = None
             if self.cfg.MODEL.USE_DEPTH:
                 if skip_depth_extractor:
@@ -478,7 +482,7 @@ class Pointformer(nn.Module):
 
             if self.cfg.POINT_INFO.ENABLE:
                 # obtaining semantic features at the tracked point locations using grid sampling
-                bs, num_frames, p, q, d = feat_to_use.shape
+                bs, num_frames = feat_to_use.shape[:2]
                 feat_to_use = rearrange(feat_to_use, 'b t p q d -> (b t) p q d')
                 feat_to_use = rearrange(feat_to_use, 'b p q d -> b d p q') 
                 num_x, num_y = feat_to_use.shape[-2:]
@@ -650,10 +654,12 @@ def create_normalized_grid(image_size=224, grid_size=16):
 
     # Reshape to [N, 2] where N = grid_size * grid_size
     grid_points = torch.stack([x, y], dim=-1).reshape(-1, 2)
-
+    print(f"Before normalization ,ax grid point: {grid_points.max(dim=0).values}, Min grid point: {grid_points.min(dim=0).values}")
     # Normalize to [-1, 1]
     grid_points = 2 * (grid_points / (image_size - 1)) - 1
-
+    print(f"Max grid point: {grid_points.max(dim=0).values}, Min grid point: {grid_points.min(dim=0).values}")
+    print(f"Grid points shape: {grid_points.shape}")
+    print(image_size - 1)
     return grid_points
 
 

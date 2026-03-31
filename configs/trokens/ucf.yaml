@@ -24,7 +24,7 @@ POINT_INFO:
 TRAIN:
   ENABLE: True
   DATASET: UCF101
-  BATCH_SIZE: 32
+  BATCH_SIZE: 2
   EVAL_PERIOD: 5
   CHECKPOINT_PERIOD: 1
   AUTO_RESUME: True
@@ -83,15 +83,7 @@ MODEL:
     INPUT_SIZE: 518 # Input resolution 
     MAX_RES: 1280 # Maximum resolution
     FP32: False  # Use FP32 precision (default: FP16 for memory efficiency)
-    USE_METRIC_DEPTH: False # Use metric depth variant
-  USE_DEPTH: False # Set to True to enable depth-feature fusion
-  DEPTH:
-    # VideoDepthAnything model configuration
-    ENCODER: "vitl" # "vits", "vitb", "vitl"
-    INPUT_SIZE: 518 # Input resolution 
-    MAX_RES: 1280 # Maximum resolution
-    FP32: False  # Use FP32 precision (default: FP16 for memory efficiency)
-    USE_METRIC_DEPTH: False # Use metric depth variant
+    IS_METRICS: False # Use metric depth variant
 TEST:
   ENABLE: True
   DATASET: UCF101
