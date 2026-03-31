@@ -408,7 +408,7 @@ def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=
     disp_xyz = disp_wth_delta(points[:, :, [0, 1, 2]], delta)
     displacement_hist = histogram_method(points, num_bins, delta, preserve_temporal)
     acc_hist = histogram_method(disp_xyz, num_bins, delta, preserve_temporal)
-    return np.concat([displacement_hist, acc_hist])
+    return np.concatenate([displacement_hist, acc_hist], axis=-1)
 
 def get_orientation_hist(points, num_bins, delta=1, preserve_temporal=False, orientation_hist_type='2d'):
     """Get histogram of oriented displacements for the points
