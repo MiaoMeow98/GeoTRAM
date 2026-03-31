@@ -230,9 +230,14 @@ class BaseDataset(torch.utils.data.Dataset):
         video = self.data_transform(video)
 
         num_points = pred_tracks.shape[1]
+        # Load depth features directly from pkl if available (for 3D points)
+        has_depth = False
+        if self.cfg.POINT_INFO.POINT_DIM == 3 and 'depth_features' in pt_dict:
+            depth_features = pt_dict['depth_features'].squeeze(0).float()  # [T, N, 1]
+            has_depth = True
         # Load depth features from precomputed manifest
         # Depths are precomputed via precompute_depth_maps.py
-        if self.use_depth and self.depth_pkl_map:
+        elif self.use_depth and self.depth_pkl_map:
             try:
                 video_name = Path(self._path_to_videos[index]).stem
                 if video_name in self.depth_pkl_map:
@@ -266,7 +271,7 @@ class BaseDataset(torch.utils.data.Dataset):
                             has_depth = True
             except Exception as e:
                 logger.warning(f"Failed to load precomputed depth for {video_name}: {e}")
-        else:
+        elif not has_depth:
             has_depth = False
             
         if ((num_points > self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE) or
@@ -351,17 +356,17 @@ class BaseDataset(torch.utils.data.Dataset):
             else:
                 preserve_temporal = False
             pt_for_hod = rearrange(pt_to_take.numpy(), 't n d -> n t d')  # [N, T, 2]
-            # TODO: currently only using x,y for HOD, add depth as 3rd channel in the future
             # Add depth as 3rd channel (z) if available
-            # if has_depth:
-            #     depth_for_hod = rearrange(depth_features_to_use.numpy(), 't n c -> n t c')  # [N, T, 1]
-            #     pt_for_hod = np.concatenate([pt_for_hod, depth_for_hod], axis=2)  # [N, T, 3]
+            if has_depth:
+                depth_for_hod = rearrange(depth_features_to_use.numpy(), 't n c -> n t c')  # [N, T, 1]
+                pt_for_hod = np.concatenate([pt_for_hod, depth_for_hod], axis=2)  # [N, T, 3]
             
             hod_feat = torch.tensor(
                 get_orientation_hist(
                     pt_for_hod,
                     self.cfg.POINT_INFO.HOD.NUM_BINS,
-                    preserve_temporal=preserve_temporal
+                    preserve_temporal=preserve_temporal,
+                    orientation_hist_type=self.cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE
                 )
             )
             if self.cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
