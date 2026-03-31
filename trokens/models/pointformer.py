@@ -20,6 +20,19 @@ from trokens.models.depth_wrapper import DepthWrapper, DepthEmbedder
 from trokens.models.fuser import FusionModule
 from .build import MODEL_REGISTRY
 
+
+def _get_hod_base_dim(cfg):
+    """Return the base HoD feature dimension for the configured orientation_hist_type."""
+    num_bins = cfg.POINT_INFO.HOD.NUM_BINS
+    hist_type = cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE
+    if hist_type == '3d_interplane':
+        return num_bins * 3
+    elif hist_type == '3d_spherical':
+        return num_bins * num_bins
+    elif hist_type == '3d_spatio_temporal':
+        return num_bins * num_bins * 2
+    return num_bins
+
 # pylint: disable=unused-argument,redefined-builtin
 
 @MODEL_REGISTRY.register()
@@ -81,9 +94,9 @@ class Pointformer(nn.Module):
         # fusion module logic
         if cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
             if cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
-                feat_dim = cfg.POINT_INFO.HOD.NUM_BINS * 7
+                feat_dim = _get_hod_base_dim(cfg) * 7
             else:
-                feat_dim = cfg.POINT_INFO.HOD.NUM_BINS
+                feat_dim = _get_hod_base_dim(cfg)
         else:
             feat_dim = 0
             
@@ -245,9 +258,9 @@ class Pointformer(nn.Module):
             if cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
                 #TODO(pulkit): make this dynamic
                 assert cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID_LEVELS == 3, 'hard coded for now'
-                feat_dim = cfg.POINT_INFO.HOD.NUM_BINS * 7
+                feat_dim = _get_hod_base_dim(cfg) * 7
             else:
-                feat_dim = cfg.POINT_INFO.HOD.NUM_BINS
+                feat_dim = _get_hod_base_dim(cfg)
             self.hod_motion_module = HODMotionModule(
                 in_feature_dim=feat_dim,
                 out_feature_dim=self.embed_dim,
@@ -688,7 +701,8 @@ def sample_grid_points_with_indices(cfg, grid_points, max_indices):
             hod_feat = torch.tensor(get_orientation_hist(
                                         sampled_points_for_hod[i].cpu().numpy(),
                                         cfg.POINT_INFO.HOD.NUM_BINS,
-                                        preserve_temporal=True))
+                                        preserve_temporal=True,
+                                        orientation_hist_type=cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE))
             hod_feats.append(hod_feat.unsqueeze(0))
         hod_feats = torch.cat(hod_feats, dim=0).to(grid_points.device)
         new_metadata['hod_feat'] = hod_feats
