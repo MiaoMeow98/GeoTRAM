@@ -94,6 +94,10 @@ class BaseDataset(torch.utils.data.Dataset):
         else:
             raise NotImplementedError('Model not supported')
 
+        # Initialize depth-related attributes
+        self.depth_manifest = None
+        self.depth_pkl_map = {}
+
         if self.use_depth:
             self._load_depth_manifest()
             if self.depth_manifest is None:
@@ -124,6 +128,8 @@ class BaseDataset(torch.utils.data.Dataset):
             
             if manifest_path is None:
                 logger.info("No depth precompute manifest found. Will use on-the-fly depth computation if available.")
+                self.depth_manifest = None
+                self.depth_pkl_map = {}
                 return
             
             self.depth_manifest = pd.read_csv(manifest_path)
