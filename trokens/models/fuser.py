@@ -3,6 +3,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange
 
+import trokens.utils.logging as logging
+
+logger = logging.get_logger(__name__)
+
 class FusionModule(nn.Module):
     """
     Fuses various input features:
@@ -61,6 +65,10 @@ class FusionModule(nn.Module):
             self.output_dim = output_dim
         else:
             raise ValueError("Output dim should not be None or use a valid fusion type")
+        
+        logger.debug(f"Initialized FusionModule: type={fusion_type}, output_dim={self.output_dim}, "
+                     f"use_depth={use_depth}, use_hod_motion={use_hod_motion_module}, "
+                     f"use_cross_motion={use_cross_motion_module}")
             
     def forward(self, semantic_feat, depth_feat=None, hod_motion_feat=None, cross_motion_feat=None):
         if self.fusion_type == 'concat':
@@ -72,12 +80,20 @@ class FusionModule(nn.Module):
         
     def _add_fusion(self, semantic_feat, depth_feat=None, hod_motion_feat=None, cross_motion_feat=None):
         fused_feature = semantic_feat
+        fusion_info = []
         if self.use_depth and depth_feat is not None:
             fused_feature = fused_feature + depth_feat
+            fusion_info.append("depth")
         if self.use_hod_motion_module and hod_motion_feat is not None:
             fused_feature = fused_feature + hod_motion_feat
+            fusion_info.append("hod_motion")
         if self.use_cross_motion_module and cross_motion_feat is not None:
             fused_feature = fused_feature + cross_motion_feat
+            fusion_info.append("cross_motion")
+        
+        if fusion_info:
+            logger.debug(f"Fusion (ADD): combined {', '.join(fusion_info)} with semantic features. Output shape: {fused_feature.shape}")
+        
         return fused_feature
 
     def _concat_fusion(self, semantic_feat, depth_feat=None, hod_motion_feat=None, cross_motion_feat=None):
