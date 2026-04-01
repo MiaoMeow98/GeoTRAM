@@ -6,6 +6,9 @@ import os
 import sys
 sys.path = [x for x  in sys.path if not (os.path.isdir(x) and 'trokens' in os.listdir(x))]
 sys.path.append(os.getcwd())
+project_root = os.getcwd()
+sys.path.insert(0, os.path.join(project_root, 'vda_repo'))
+sys.path.insert(0, os.path.join(project_root, 'vda_repo', 'vda_utils'))
 from train_few_shot import train_few_shot
 from test_few_shot import test_few_shot
 from dist_utils import init_distributed_mode

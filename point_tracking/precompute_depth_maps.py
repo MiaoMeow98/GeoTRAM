@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 import argparse
 import os
+import sys
 import pickle
 from collections import OrderedDict
 from pathlib import Path
+
+# Add parent directory to path to find trokens and vda_repo
+project_root = Path(__file__).parent.parent
+sys.path.insert(0, str(project_root))
+sys.path.insert(0, str(project_root / 'vda_repo'))
+sys.path.insert(0, str(project_root / 'vda_repo' / 'vda_utils'))
 
 import pandas as pd
 import torch
