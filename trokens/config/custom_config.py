@@ -67,4 +67,14 @@ def add_custom_config(cfg):
     cfg.MODEL.DEPTH.MAX_RES = 1280
     cfg.MODEL.DEPTH.FP32 = False
     cfg.MODEL.DEPTH.IS_METRICS = False
+    cfg.MODEL.DEPTH.FOCAL_LENGTH_X = None
+    cfg.MODEL.DEPTH.FOCAL_LENGTH_Y = None
+    cfg.MODEL.DEPTH.CHECKPOINT_PATH = './vda_repo/checkpoints'
+    cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
+    cfg.MODEL.DEPTH.MAX_VIDEOS_PER_FORWARD = None
+    
+    cfg.MODEL.FUSION = CfgNode()
+    cfg.MODEL.FUSION.TYPE = 'add'
+    cfg.MODEL.FUSION.OUTPUT_DIM = 768
+    
     return cfg
