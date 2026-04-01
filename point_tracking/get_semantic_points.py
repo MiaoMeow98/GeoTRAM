@@ -7,6 +7,8 @@ import numpy as np
 import torch
 from PIL import Image
 import matplotlib.pyplot as plt
+from einops import rearrange
+import torch.nn.functional as F
 from clustering import (get_temporal_bipartite_clusters,
                         cluster_coordinates,
                         cluster_coordinates_per_component)
@@ -143,10 +145,27 @@ def get_points_from_clustering(args, video_frames, feat_extractor, debug_vis_roo
     dino_features, hidden_states_for_dpt = feat_extractor(video_frames, model_type='dino').squeeze() # (T, 16, 16, 768) #Added: hidden_states_for_dpt
 
     depth_maps = feat_extractor.extract_depth_from_features(hidden_states_for_dpt) # (T, 1, H', W') extract depth from hidden states
+    depth_maps_raw = depth_maps.clone()
     depth_maps = (depth_maps - depth_maps.mean()) / (depth_maps.std() + 1e-6) #Normalzing depth similar to dino features, so that clustering is not skewed by scale differences.
     depth_maps = rearrange(depth_maps, 't 1 h w -> t h w') # (T, H', W')
     depth_maps = depth_maps.unsqueeze(-1) # (T, H_feat, W_feat, 1)
-    features_with_depth = torch.cat([dino_features, depth_maps], dim=-1) # shape (T, H_feat, W_feat, dino features +1)
+    depth_maps_feat = depth_maps  # (T, H_feat, W_feat, 1)
+
+    # (T, H_feat, W_feat, 1) → (T, 1, H_feat, W_feat)
+    depth_maps_4d = depth_maps_raw.permute(0, 3, 1, 2)
+
+    # Resize to (h, w)
+    depth_maps_img = F.interpolate(
+        depth_maps_4d,
+        size=(h, w),
+        mode="bilinear",
+        align_corners=False
+    )
+
+    # Back to (T, H, W, 1)
+    depth_maps = depth_maps_img.permute(0, 2, 3, 1)
+
+    features_with_depth = torch.cat([dino_features, depth_maps_feat], dim=-1) # shape (T, H_feat, W_feat, dino features +1)
 
      # Apply clustering for all frame frame features
      #Clustering now considers both dino features and depth 
@@ -206,7 +225,7 @@ def get_points_from_clustering(args, video_frames, feat_extractor, debug_vis_roo
         # points shape: (N_points, 2)
         x, y = points[:, 0], points[:, 1]
         # Get z from depth_maps (already normalized) at those locations
-        z = depth_maps[t, y.long(), x.long()]  # (N_points,)
+        z = depth_maps[t, y.long(), x.long(), 0]  # (N_points,)
         points_with_z = torch.stack([x, y, z], dim=-1)  # (N_points, 3)
         points_with_z_list.append(points_with_z)
 

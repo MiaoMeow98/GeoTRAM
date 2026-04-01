@@ -20,8 +20,6 @@ from trokens.models.depth_head import DPTDepthHead
 from trokens.datasets.hod import get_orientation_hist
 from .build import MODEL_REGISTRY
 
-
-
 # pylint: disable=unused-argument,redefined-builtin
 
 @MODEL_REGISTRY.register()

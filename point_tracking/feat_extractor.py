@@ -1,11 +1,10 @@
 import torch
 import torch.nn as nn
-import torch.nn as nn
 from PIL import Image
 from torchvision import transforms
 from einops import rearrange
 from clustering import TorchKMeansVectorizedCluster
-from transformers import AutoImageProcessor, DPTForDepthEstimation
+from transformers import DPTForDepthEstimation
 
 class feature_extract(nn.Module):
     def __init__(self, predict_depth=False):
@@ -24,7 +23,7 @@ class feature_extract(nn.Module):
         self.depth_neck = None
         self.depth_head = None
         if self.predict_depth:
-            dpt_model = DPTForDepthEstimation.from_pretrained(depth_model_name)
+            dpt_model = DPTForDepthEstimation.from_pretrained("facebook/dpt-dinov2-base-nyu") #For now this is hard coded. We have to make it configurable to work with different models. 
             self.depth_neck = dpt_model.neck
             self.depth_head = dpt_model.head
             self.depth_neck.to(self.device)
