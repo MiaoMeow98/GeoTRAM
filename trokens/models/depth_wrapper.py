@@ -10,9 +10,12 @@ import torch.nn.functional as F
 from einops import rearrange
 from torchvision.transforms import Compose
 
+import trokens.utils.logging as logging
 from vda_repo.video_depth_anything.video_depth import (
     VideoDepthAnything,
 )
+
+logger = logging.get_logger(__name__)
 
 class DepthWrapper:
     """
@@ -41,6 +44,7 @@ class DepthWrapper:
         self.encoder = config_dict.get("encoder", "vitl")
         self.input_size = config_dict.get("input_size", 518)
         self.max_res = config_dict.get("max_res", 1280)
+        self.max_res = config_dict.get("max_res", 1280)
         self.fp32 = config_dict.get("fp32", False)
         self.is_metrics = config_dict.get("is_metrics", False)
         self.focal_length_x = config_dict.get("focal_length_x", 470.4)
@@ -59,6 +63,7 @@ class DepthWrapper:
             else "video_depth_anything"
         )
 
+        logger.info(f"Loading VideoDepthAnything with encoder: {self.encoder}, metric: {self.is_metrics}")
         self.video_depth_anything = VideoDepthAnything(
             **self._model_configs[self.encoder], metric=self.is_metrics
         )
@@ -72,9 +77,11 @@ class DepthWrapper:
         if not Path(checkpoint_path).exists():
             raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
 
+        logger.info(f"Loading depth checkpoint: {checkpoint_path}")
         state_dict = torch.load(checkpoint_path, map_location="cpu")
         self.video_depth_anything.load_state_dict(state_dict, strict=True)
         self.video_depth_anything = self.video_depth_anything.to(self.device).eval()
+        logger.info(f"Depth model initialized on device: {self.device}")
 
     def generate_depth_map(self, frames, target_fps=-1):
         """ Generate depth maps for video frames.
@@ -85,6 +92,8 @@ class DepthWrapper:
             depths (torch.Tensor): Depth maps of shape [T, H, W]
             actual_fps (int): The actual target FPS used for inference
         """
+        frames_arr = np.asarray(frames)
+        logger.debug(f"Generating depth maps for {frames_arr.shape[0]} frames with shape {frames_arr.shape}")
         with torch.no_grad():
             depths, actual_fps = self.video_depth_anything.infer_video_depth(
                 frames,
@@ -94,6 +103,7 @@ class DepthWrapper:
                 fp32=self.fp32,
             )
 
+        logger.debug(f"Depth extraction completed. Output shape: {depths.shape}, FPS used: {actual_fps}")
         return depths, actual_fps
 
     def generate_depth_map_batch(self, x):
@@ -164,7 +174,7 @@ class DepthWrapper:
         
         px_offsets = torch.linspace(
             -(P - 1) / 2, (P - 1) / 2, P,
-            P, device=depth_maps.device, dtype=depth_maps.dtype
+            device=depth_maps.device, dtype=depth_maps.dtype
         )
         ox = px_offsets * (2.0 / (W - 1))
         oy = px_offsets * (2.0 / (H - 1))
@@ -285,7 +295,7 @@ class DepthEmbedder(torch.nn.Module):
         )
         if self.project_to_dino_dim:
             self.proj = nn.Linear(self.output_depth_embed_dim, self.dino_dim)
-            self.scale = nn.Parameter(torch.tensor(0.1))
+            self.scale = nn.Parameter(torch.tensor(1.0))
                 
     def forward(self, depth_map):
         B, T, N, PP = depth_map.shape

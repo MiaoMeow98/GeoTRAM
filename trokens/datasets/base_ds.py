@@ -56,7 +56,8 @@ class BaseDataset(torch.utils.data.Dataset):
         self.cfg = cfg
         self.mode = mode
         self.use_depth = cfg.MODEL.USE_DEPTH
-
+        self.point_dim = cfg.POINT_INFO.POINT_DIM
+        
         self._video_meta = {}
         self._num_retries = num_retries
         # For training or validation mode, one single clip is sampled from every
@@ -71,10 +72,10 @@ class BaseDataset(torch.utils.data.Dataset):
                                         "few_shot_info")
         dataset_name = self.cfg.TRAIN.DATASET.lower()
         self.base_feature_path = os.path.join(
-                                self.cfg.DATA.PATH_TO_TROKEN_PT_DATA,
-                                self.cfg.POINT_INFO.NAME,
-                                dataset_name,
-                                "feat_dump"
+            self.cfg.DATA.PATH_TO_TROKEN_PT_DATA,
+            self.cfg.POINT_INFO.NAME,
+            dataset_name,
+            "feat_dump"
         )
         self._construct_loader()
 
@@ -94,11 +95,17 @@ class BaseDataset(torch.utils.data.Dataset):
         else:
             raise NotImplementedError('Model not supported')
 
+        self.depth_manifest = None
+        self.depth_pkl_map = {}
+        
         if self.use_depth:
             self._load_depth_manifest()
             if self.depth_manifest is None:
                 logger.warning("USE_DEPTH is True but no precomputed depth manifest found. Run precompute_depth_maps.py to generate depths.")
-
+                self.depth_manifest = None
+                self.depth_pkl_map = {}
+                return
+            
     def _construct_loader(self):
         """
         Construct the video loader.
@@ -230,49 +237,67 @@ class BaseDataset(torch.utils.data.Dataset):
         video = self.data_transform(video)
 
         num_points = pred_tracks.shape[1]
-        # Load depth features directly from pkl if available (for 3D points)
-        has_depth = False
-        if self.cfg.POINT_INFO.POINT_DIM == 3 and 'depth_features' in pt_dict:
+        need_depth_features = self.cfg.POINT_INFO.POINT_DIM == 3
+        need_depth_maps = self.use_depth
+        has_depth_features = False
+        has_depth_maps = False
+        depth_features = None
+        depth_maps = None
+
+        def _sample_depth_features(curr_depth_maps):
+            pred_tracks_norm = pred_tracks.clone().float()
+            pred_tracks_norm[..., 0] = (
+                pred_tracks_norm[..., 0] / max(max_x - 1, 1)
+            ) * 2.0 - 1.0
+            pred_tracks_norm[..., 1] = (
+                pred_tracks_norm[..., 1] / max(max_y - 1, 1)
+            ) * 2.0 - 1.0
+
+            if isinstance(curr_depth_maps, torch.Tensor):
+                curr_depth_maps = curr_depth_maps.numpy()
+
+            device = 'cuda' if torch.cuda.is_available() else 'cpu'
+            return sample_depth_at_tracks(
+                curr_depth_maps,
+                pred_tracks_norm.numpy(),
+                pred_visibility.numpy(),
+                device=device
+            )  # [T, N, 1]
+
+        if need_depth_features and 'depth_features' in pt_dict:
             depth_features = pt_dict['depth_features'].squeeze(0).float()  # [T, N, 1]
-            has_depth = True
-        # Load depth features from precomputed manifest
-        # Depths are precomputed via precompute_depth_maps.py
-        elif self.use_depth and self.depth_pkl_map:
+            has_depth_features = True
+
+        if need_depth_maps and 'depth_maps' in pt_dict:
+            depth_maps = pt_dict['depth_maps'].squeeze(0).float()  # [T, H, W]
+            has_depth_maps = True
+
+        if need_depth_features and not has_depth_features and 'depth_maps' in pt_dict:
+            depth_features = _sample_depth_features(pt_dict['depth_maps'].squeeze(0))
+            has_depth_features = True
+
+        # Load missing depth data from precomputed manifest.
+        if ((need_depth_features and not has_depth_features) or
+            (need_depth_maps and not has_depth_maps)) and self.depth_pkl_map:
             try:
                 video_name = Path(self._path_to_videos[index]).stem
                 if video_name in self.depth_pkl_map:
                     depth_pkl_path = self.depth_pkl_map[video_name]
                     if os.path.exists(depth_pkl_path):
                         depth_dict = pickle.load(open(depth_pkl_path, 'rb'))
-                        
-                        # Load raw depth maps [T, H, W]
-                        if 'depth_maps' in depth_dict:
+
+                        if need_depth_maps and not has_depth_maps and 'depth_maps' in depth_dict:
                             depth_maps = depth_dict['depth_maps']
-                            # Convert to numpy if needed
-                            if isinstance(depth_maps, torch.Tensor):
-                                depth_maps = depth_maps.numpy()
-                            
-                            # Normalize for grid_sample with align_corners=True.
-                            pred_tracks_norm = pred_tracks.clone().float()
-                            pred_tracks_norm[..., 0] = (
-                                pred_tracks_norm[..., 0] / max(max_x - 1, 1)
-                            ) * 2.0 - 1.0
-                            pred_tracks_norm[..., 1] = (
-                                pred_tracks_norm[..., 1] / max(max_y - 1, 1)
-                            ) * 2.0 - 1.0
-                            
-                            device = 'cuda' if torch.cuda.is_available() else 'cpu'
-                            depth_features = sample_depth_at_tracks(
-                                depth_maps,
-                                pred_tracks_norm.numpy(),
-                                pred_visibility.numpy(),
-                                device=device
-                            )  # [T, N, 1]
-                            has_depth = True
+                            if not isinstance(depth_maps, torch.Tensor):
+                                depth_maps = torch.as_tensor(depth_maps)
+                            depth_maps = depth_maps.float()
+                            has_depth_maps = True
+
+                        if need_depth_features and not has_depth_features and 'depth_maps' in depth_dict:
+                            depth_features = _sample_depth_features(depth_dict['depth_maps'])
+                            has_depth_features = True
             except Exception as e:
                 logger.warning(f"Failed to load precomputed depth for {video_name}: {e}")
-        elif not has_depth:
-            has_depth = False
             
         if ((num_points > self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE) or
             (self.cfg.POINT_INFO.PT_FIX_SAMPLING_TRAIN) or
@@ -282,31 +307,32 @@ class BaseDataset(torch.utils.data.Dataset):
 
             filtered_points, _ = point_sampler(
                 self.cfg, pt_dict, pred_tracks.clone(),
-                        pred_visibility.clone(),
-                        points_to_sample=self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE,
-                        sampling_type=self.cfg.POINT_INFO.SAMPLING_TYPE,
-                        index_select=index_select,
-                        split=self.mode,
-                        index_seed=index)
+                pred_visibility.clone(),
+                points_to_sample=self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE,
+                sampling_type=self.cfg.POINT_INFO.SAMPLING_TYPE,
+                index_select=index_select,
+                split=self.mode,
+                index_seed=index
+            )
 
             pred_tracks_to_take = pred_tracks[:, filtered_points]
             pred_visibility_to_take = pred_visibility[:, filtered_points]
             per_point_queries_to_take = per_point_queries[filtered_points]
-            if has_depth:
+            if has_depth_features:
                 depth_features_to_take = depth_features[:, filtered_points]
         else:
             pred_tracks_to_take = pred_tracks
             pred_visibility_to_take = pred_visibility
             per_point_queries_to_take = per_point_queries
             filtered_points = np.ones(num_points, dtype=bool)
-            if has_depth:
+            if has_depth_features:
                 depth_features_to_take = depth_features
 
         if pred_tracks_to_take.shape[1] == self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE:
             pred_tracks = pred_tracks_to_take
             pred_visibility = pred_visibility_to_take
             per_point_queries = per_point_queries_to_take
-            if has_depth:
+            if has_depth_features:
                 depth_features = depth_features_to_take
         else:
             # Randomly sample points from the original points if not enough points are present
@@ -325,7 +351,7 @@ class BaseDataset(torch.utils.data.Dataset):
                                         dim=1)
             per_point_queries = np.concatenate([per_point_queries_to_take,
                                                 per_point_queries[random_indices]])
-            if has_depth:
+            if has_depth_features:
                 depth_features = torch.cat([depth_features_to_take, depth_features[:, random_indices]], dim=1)
 
         pt_query_mask = torch.ones_like(pred_visibility, dtype=torch.bool)
@@ -335,7 +361,9 @@ class BaseDataset(torch.utils.data.Dataset):
 
         # Normalizing the points between -1 and 1
 
-        div_factor = torch.tensor([max_x, max_y]).view(1, 1, 2)
+        # Match the align_corners=True normalization used elsewhere so the
+        # right/bottom-most valid pixel maps exactly to 1 instead of drifting above it.
+        div_factor = torch.tensor([max(max_x - 1, 1), max(max_y - 1, 1)]).view(1, 1, 2)
         pred_tracks = pred_tracks / div_factor
         pred_tracks = (pred_tracks - 0.5)/ 0.5
 
@@ -345,9 +373,11 @@ class BaseDataset(torch.utils.data.Dataset):
         pt_query_mask = pt_query_mask[index_select]
         
         # Select depth features for the current clip if available
-        if has_depth:
+        if has_depth_features:
             depth_features_to_use = depth_features[index_select]  # (T, N, 1)
             metadata['depth_features'] = depth_features_to_use
+        if has_depth_maps:
+            metadata['depth_maps'] = depth_maps[index_select].float()
 
         if self.cfg.POINT_INFO.HOD.GET_FEAT:
             if (self.cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID or
@@ -356,11 +386,15 @@ class BaseDataset(torch.utils.data.Dataset):
             else:
                 preserve_temporal = False
             pt_for_hod = rearrange(pt_to_take.numpy(), 't n d -> n t d')  # [N, T, 2]
+            print("pt_for_hod shape before:", pt_for_hod.shape)
+
             # Add depth as 3rd channel (z) if available
-            if has_depth:
+            if has_depth_features:
                 depth_for_hod = rearrange(depth_features_to_use.numpy(), 't n c -> n t c')  # [N, T, 1]
                 pt_for_hod = np.concatenate([pt_for_hod, depth_for_hod], axis=2)  # [N, T, 3]
+            print("pt_for_hod shape after:", pt_for_hod.shape)
             
+        
             hod_feat = torch.tensor(
                 get_orientation_hist(
                     pt_for_hod,
