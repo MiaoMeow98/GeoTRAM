@@ -210,13 +210,36 @@ class Pointformer(nn.Module):
         self.apply(self._init_weights)
         if cfg.MODEL.FEAT_EXTRACTOR == "dino":
             dino_config  = cfg.MODEL.DINO_CONFIG
+            # Set default TORCH_HOME if not already set
+            if 'TORCH_HOME' not in os.environ:
+                os.environ['TORCH_HOME'] = os.path.expanduser('~/.cache/torch')
+            
             local_path = os.path.join(os.environ['TORCH_HOME'], 'hub')
+            
+            # Determine the hub repo name based on DINO version
             if 'v2' in dino_config:
-                local_path = os.path.join(local_path , 'facebookresearch_dinov2_main')
-                self.dino = torch.hub.load(local_path, dino_config, source='local')
+                hub_repo = 'facebookresearch_dinov2_main'
             else:
-                local_path = os.path.join(local_path , 'facebookresearch_dino_main')
-                self.dino = torch.hub.load(local_path, dino_config, source='local')
+                hub_repo = 'facebookresearch_dino_main'
+            
+            local_path = os.path.join(local_path, hub_repo)
+            
+            # Try to load from local path first, fallback to github if not found
+            try:
+                if os.path.exists(local_path):
+                    self.dino = torch.hub.load(local_path, dino_config, source='local')
+                else:
+                    # Fallback to github source which will download automatically
+                    if 'v2' in dino_config:
+                        self.dino = torch.hub.load('facebookresearch/dinov2', dino_config)
+                    else:
+                        self.dino = torch.hub.load('facebookresearch/dino:main', dino_config)
+            except Exception as e:
+                # If github source fails, try one more time with local path assuming it might exist
+                raise RuntimeError(f"Failed to load DINO model '{dino_config}' from local path '{local_path}' "
+                                 f"and from GitHub. Error: {str(e)}")
+            
+            if 'v2' not in dino_config and hasattr(self.dino, 'num_register_tokens'):
                 self.dino.num_register_tokens = 0
 
             self.feat_dict = dict()
