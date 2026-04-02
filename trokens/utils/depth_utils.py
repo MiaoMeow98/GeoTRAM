@@ -75,3 +75,52 @@ def sample_depth_at_tracks(depth_maps, pred_tracks, pred_visibility, device='cud
 
     sampled = sampled * pred_visibility
     return sampled.unsqueeze(-1)                # (T, N, 1)
+
+def _disparity_to_depth(disparity_map, eps=1e-06, normalize_depth=True, max_range_ratio=100.0):
+    """Convert disparity maps to depth with optional per-video normalization.
+
+    Accepts either a single video `[T, H, W]` or a batch `[B, T, H, W]`.
+    Quantiles and normalization are computed independently for each video.
+    """
+    if torch.is_tensor(disparity_map):
+        disp = disparity_map.to(dtype=torch.float32)
+    else:
+        disp = torch.as_tensor(disparity_map, dtype=torch.float32)
+
+    batched = disp.ndim == 4
+    if batched:
+        batch_size = disp.shape[0]
+        flat_disp = disp.reshape(batch_size, -1)
+        d_min = torch.quantile(flat_disp, 0.02, dim=1, keepdim=True)
+        d_max = torch.quantile(flat_disp, 0.98, dim=1, keepdim=True)
+
+        range_ratio = torch.clamp(d_max / (d_min + eps), max=max_range_ratio)
+        d_min_adj = (d_max / range_ratio).view(batch_size, 1, 1, 1)
+        d_max_adj = d_max.view(batch_size, 1, 1, 1)
+    else:
+        d_min = torch.quantile(disp.reshape(-1), 0.02)
+        d_max = torch.quantile(disp.reshape(-1), 0.98)
+
+        range_ratio = torch.clamp(d_max / (d_min + eps), max=max_range_ratio)
+        d_min_adj = d_max / range_ratio
+        d_max_adj = d_max
+
+    disp_clamped = torch.clamp(disp, min=d_min_adj, max=d_max_adj)
+    depth = 1.0 / torch.clamp(disp_clamped, min=eps)
+
+    if normalize_depth:
+        if batched:
+            flat_depth = depth.reshape(batch_size, -1)
+            depth_min = flat_depth.min(dim=1, keepdim=True).values.view(
+                batch_size, 1, 1, 1
+            )
+            depth_max = flat_depth.max(dim=1, keepdim=True).values.view(
+                batch_size, 1, 1, 1
+            )
+        else:
+            depth_min = depth.min()
+            depth_max = depth.max()
+        depth = (depth - depth_min) / (depth_max - depth_min + eps)
+
+    return depth
+

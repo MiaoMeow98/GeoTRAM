@@ -83,7 +83,55 @@ class DepthWrapper:
         self.video_depth_anything = self.video_depth_anything.to(self.device).eval()
         logger.info(f"Depth model initialized on device: {self.device}")
 
-    def generate_depth_map(self, frames, target_fps=-1):
+    def _disparity_to_depth(self, disparity_map, eps=1e-06, normalize_depth=True, max_range_ratio=100.0):
+        """Convert disparity maps to depth with optional per-video normalization.
+
+        Accepts either a single video `[T, H, W]` or a batch `[B, T, H, W]`.
+        Quantiles and normalization are computed independently for each video.
+        """
+        if torch.is_tensor(disparity_map):
+            disp = disparity_map.to(dtype=torch.float32)
+        else:
+            disp = torch.as_tensor(disparity_map, dtype=torch.float32)
+
+        batched = disp.ndim == 4
+        if batched:
+            batch_size = disp.shape[0]
+            flat_disp = disp.reshape(batch_size, -1)
+            d_min = torch.quantile(flat_disp, 0.02, dim=1, keepdim=True)
+            d_max = torch.quantile(flat_disp, 0.98, dim=1, keepdim=True)
+
+            range_ratio = torch.clamp(d_max / (d_min + eps), max=max_range_ratio)
+            d_min_adj = (d_max / range_ratio).view(batch_size, 1, 1, 1)
+            d_max_adj = d_max.view(batch_size, 1, 1, 1)
+        else:
+            d_min = torch.quantile(disp.reshape(-1), 0.02)
+            d_max = torch.quantile(disp.reshape(-1), 0.98)
+
+            range_ratio = torch.clamp(d_max / (d_min + eps), max=max_range_ratio)
+            d_min_adj = d_max / range_ratio
+            d_max_adj = d_max
+
+        disp_clamped = torch.clamp(disp, min=d_min_adj, max=d_max_adj)
+        depth = 1.0 / torch.clamp(disp_clamped, min=eps)
+
+        if normalize_depth:
+            if batched:
+                flat_depth = depth.reshape(batch_size, -1)
+                depth_min = flat_depth.min(dim=1, keepdim=True).values.view(
+                    batch_size, 1, 1, 1
+                )
+                depth_max = flat_depth.max(dim=1, keepdim=True).values.view(
+                    batch_size, 1, 1, 1
+                )
+            else:
+                depth_min = depth.min()
+                depth_max = depth.max()
+            depth = (depth - depth_min) / (depth_max - depth_min + eps)
+
+        return depth
+
+    def generate_depth_map(self, frames, target_fps=-1, disparity_to_depth=False):
         """ Generate depth maps for video frames.
         Args:
             frames (list or np.ndarray) [T, H, W, C]
@@ -95,7 +143,7 @@ class DepthWrapper:
         frames_arr = np.asarray(frames)
         logger.debug(f"Generating depth maps for {frames_arr.shape[0]} frames with shape {frames_arr.shape}")
         with torch.no_grad():
-            depths, actual_fps = self.video_depth_anything.infer_video_depth(
+            disparity_map, actual_fps = self.video_depth_anything.infer_video_depth(
                 frames,
                 target_fps,
                 input_size=self.input_size,
@@ -103,10 +151,11 @@ class DepthWrapper:
                 fp32=self.fp32,
             )
 
-        logger.debug(f"Depth extraction completed. Output shape: {depths.shape}, FPS used: {actual_fps}")
-        return depths, actual_fps
+        depth_map = self._disparity_to_depth(disparity_map, normalize_depth=disparity_to_depth) if disparity_to_depth else disparity_map
+        logger.debug(f"Depth extraction completed. Output shape: {depth_map.shape}, FPS used: {actual_fps}")
+        return depth_map, actual_fps
 
-    def generate_depth_map_batch(self, x):
+    def generate_depth_map_batch(self, x, disparity_to_depth=False):
         """Get depth maps for a batch of frame sequences.
         Args:
             x (torch.Tensor | np.ndarray): Input of shape [BS, T, C, H, W]
@@ -125,7 +174,7 @@ class DepthWrapper:
 
         for frames in x:
             frames = frames.permute(0, 2, 3, 1).cpu().numpy()
-            depths, actual_fps = self.generate_depth_map(frames)
+            depths, actual_fps = self.generate_depth_map(frames, disparity_to_depth=disparity_to_depth)
             depths_list.append(torch.as_tensor(depths, device=self.device))
             fps_list.append(actual_fps)
 
@@ -133,7 +182,7 @@ class DepthWrapper:
         fps_tensor = torch.tensor(fps_list, device=self.device)
         return depth_maps, fps_tensor
 
-    def generate_depth_map_batch_adapted(self, x, target_fps=-1):
+    def generate_depth_map_batch_adapted(self, x, target_fps=-1, disparity_to_depth=False):
         """Get depth maps for a batch of frame sequences.
         Args:
             x (torch.Tensor | np.ndarray): Input of shape [BS, T, C, H, W]
@@ -142,7 +191,7 @@ class DepthWrapper:
             torch.Tensor: Actual FPS values used for each sequence, shape [BS]
         """
         with torch.no_grad():
-            depths, actual_fps = self.video_depth_anything.infer_video_depth_batch(
+            disparity_tensor, actual_fps = self.video_depth_anything.infer_video_depth_batch(
                 x,
                 target_fps,
                 input_size=self.input_size,
@@ -151,7 +200,10 @@ class DepthWrapper:
                 max_videos_per_forward=self.max_videos_per_forward,
             )
 
-        return depths, actual_fps
+        # sipartiy tensor of shape [BS, T, H, W] -> depth tensor of shape [BS, T, H, W]
+        # self._disparity_to_depth can be applied to each video in the batch
+        depth_tensor = self._disparity_to_depth(disparity_tensor) if disparity_to_depth else disparity_tensor
+        return depth_tensor, actual_fps
 
     def sample_depth_at_tracks_patch_version(self, depth_maps, pred_tracks, feat_extract_mode = None, dino_patch_size = 16):
         """ 

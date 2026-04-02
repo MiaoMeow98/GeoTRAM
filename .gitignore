@@ -21,6 +21,7 @@ logs/*
 
 
 point_tracking/slurm_extract_pt.py
+point_tracking/disparity_to_depth.py
 check_sampler.sh
 paths.yaml
 ssv2_full.sh
@@ -40,3 +41,4 @@ notebooks/vis_stuff/vis_to_save*/
 *.out
 precompute_output
 datasets
+scripts/disparity_to_depth.sh

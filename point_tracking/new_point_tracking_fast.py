@@ -252,7 +252,7 @@ def process_depth_batch(batch_items, depth_model):
         return []
 
     video_batch = torch.stack([item["video_tensor"] for item in batch_items], dim=0)
-    depth_maps_batch, _ = depth_model.generate_depth_map_batch(video_batch)
+    depth_maps_batch, _ = depth_model.generate_depth_map_batch(video_batch, disparity_to_depth=True)
 
     results = []
     for item, depth_maps in zip(batch_items, depth_maps_batch):
@@ -290,7 +290,7 @@ def process_depth_item(item, depth_model):
         item["video_tensor"].cpu().numpy(),
         "t c h w -> t h w c",
     )
-    depth_maps, _ = depth_model.generate_depth_map(video_np)
+    depth_maps, _ = depth_model.generate_depth_map(video_np, disparity_to_depth=True)
 
     height, width = depth_maps.shape[-2:]
     pred_tracks_norm = item["pred_tracks"].astype(np.float32).copy()

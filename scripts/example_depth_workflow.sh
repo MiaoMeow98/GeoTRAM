@@ -34,7 +34,7 @@ export PYTHONPATH="${REPO_ROOT}:${REPO_ROOT}/vda_repo:${PYTHONPATH:-}"
 export PATH="${CONDA_ENV_PREFIX}/bin:${PATH}"
 export LD_LIBRARY_PATH="${VIDEO_READER_LIBS}:${CONDA_ENV_PREFIX}/lib:${LD_LIBRARY_PATH:-}"
 export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
-export MANIFEST_CSV="${OUTPUT_BASE}/video_manifest_1.csv"
+export MANIFEST_CSV="${OUTPUT_BASE}/video_manifest.csv"
 
 mkdir -p "${OUTPUT_BASE}" "${PT_OUTPUT}" "${DEPTH_OUTPUT}"
 
@@ -43,7 +43,7 @@ python "${POINT_TRACKING_SCRIPT}" \
     --base_feat_path "$PT_OUTPUT" \
     --use_depth \
     --save_depth_maps \
-    --depth_batch_size 8 \
-    --depth_model_batch_size 4 \
+    --depth_batch_size 1 \
+    --depth_model_batch_size 1 \
     --depth_encoder vitb \
     --device cuda

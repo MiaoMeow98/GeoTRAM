@@ -137,7 +137,7 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, de
     
     if args.use_depth and depth_model is not None:
         # Generate depth maps from video
-        depth_maps, _ = depth_model.generate_depth_map(video)  # (T, H, W)
+        depth_maps, _ = depth_model.generate_depth_map(video, disparity_to_depth=True)  # (T, H, W)
         
         # Normalize point coordinates for grid_sample with align_corners=True.
         frame_height, frame_width = video.shape[1], video.shape[2]

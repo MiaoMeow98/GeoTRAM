@@ -505,7 +505,7 @@ class Pointformer(nn.Module):
                 elif 'depth_maps' in metadata:
                     depth_maps = metadata['depth_maps'].to(x.device).float()
                 else:
-                    depth_maps, _ = self.depth_wrapper.generate_depth_map_batch(x)
+                    depth_maps, _ = self.depth_wrapper.generate_depth_map_batch(x, disparity_to_depth=True)
                     # this handles batch, but is serial in nature
                     #generate_depth_map_batch_adapted is true batched processing, BUT
                     # it can OOM if the bs is too big so should start with the
