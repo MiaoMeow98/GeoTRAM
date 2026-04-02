@@ -357,8 +357,8 @@ def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, pre
     Logic:
         we get HoD for xy, xz and yz planes and concatenate them to get the final histogram. For each plane, we compute the angle in that plane and use it to get the bins. The magnitude is the same for all planes and is used as weights for the bins.
     Returns:
-        1. preserve_temporal == False: Histogram of oriented displacements (N, num_bins*3)
-        2. preserve_temporal == True: Histogram of oriented displacements with temporal info (N, T, num_bins*3)
+        1. preserve_temporal == False: Histogram of oriented displacements (N, num_bins*num_bins)
+        2. preserve_temporal == True: Histogram of oriented displacements with temporal info (N, T, num_bins*num_bins)
     """
     disp_xyz = disp_wth_delta(points[:, :, [0, 1, 2]], delta)
     dx = disp_xyz[:, :, 0]
@@ -417,7 +417,7 @@ def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, pre
                 hist[n, theta1[n, t] * num_bins + phi0[n, t]] += w10[n, t]
                 hist[n, theta1[n, t] * num_bins + phi1[n, t]] += w11[n, t]
 
-    return hist
+    return hist # [N, T, num_bins*num_bins]
     
 
 
@@ -444,7 +444,7 @@ def spherical_hod_optionC(vectors, num_bins, T_ori, start_t):
 
     Returns:
         np.ndarray:
-            Shape (N, T_ori, num_bins * num_bins), strictly aligned to the original timeline.
+            Shape (N, T_ori, num_bins * num_bins)
     """
     dx = vectors[:, :, 0]
     dy = vectors[:, :, 1]
@@ -492,7 +492,7 @@ def spherical_hod_optionC(vectors, num_bins, T_ori, start_t):
             hist[n, t, theta1[n, k] * num_bins + phi0[n, k]] += w10[n, k]
             hist[n, t, theta1[n, k] * num_bins + phi1[n, k]] += w11[n, k]
 
-    return hist
+    return hist # [N, T, num_bins*num_bins]
 
 
 
@@ -513,7 +513,7 @@ def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=
         H_a = spherical_hod_optionC(a_xyz, num_bins=num_bins, T_ori=T, start_t=2 * delta)
         H_st = np.concatenate([H_v, H_a], axis=-1)
 
-    return H_st # [N, T, num_bins*2]
+    return H_st  # [N, T, 2 * num_bins*num_bins]
 
 
 # def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=False, histogram_method=spherical_histogram_of_oriented_displacements):
