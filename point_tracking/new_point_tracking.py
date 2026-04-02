@@ -21,6 +21,7 @@ from feat_extractor import feature_extract
 from get_semantic_points import get_points_from_clustering
 from new_video_loader import load_video_pyvideo_reader
 from omni_vis import vis_trail
+from trokens.models.depth_wrapper import DepthWrapper
 
 # set seeds
 torch.manual_seed(1234)
@@ -50,7 +51,7 @@ def check_columns_in_df(df):
             raise ValueError(f"Column {col} not found in the dataframe")
 
 
-def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
+def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path, depth_model=None,
                     custom_fps=None):
     """Extract points from a video and save them to a pickle file.
 
@@ -60,12 +61,15 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
         feat_extractor (torch.nn.Module): Feature extractor model
         video_path (str): Path to the video
         ds_dump_path (str): Path to the directory where the pickle file will be saved
+        depth_model (DepthWrapper): Depth model
         custom_fps (int): Custom fps to use for the video if video duration > 90s
 
     Returns:
         bool: True if the points were extracted, False otherwise
     """
     # load video for DINO feat extractor
+    if args.debug_mode:
+        print(f"Extracting points from video: {video_path}")
     vid_name = video_path.split('/')[-1].split('.')[0]
     debug_vis_dump_root = os.path.join(ds_dump_path, 'debug_vis', vid_name)
     feat_dump_path = os.path.join(ds_dump_path, 'feat_dump', f'{vid_name}.pkl')
@@ -73,6 +77,8 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
     if os.path.exists(feat_dump_path) and not args.rerun:
         return True
 
+    if args.debug_mode:
+        print(f"Loading video {video_path} for feature extraction")
     video_loaded, video_frames, frames_id_dict = load_video_pyvideo_reader(
         video_path, return_tensor=True, use_float=False,
         num_frames=args.num_frames_clustering, sample_all_frames=False,
@@ -84,6 +90,8 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
     video_frames = video_frames.cpu().numpy()
 
     if args.debug_mode:
+        print(f"Video loaded with shape {video_frames.shape} and frame id dict {frames_id_dict}")
+        print(f"Extracting points from video ")
         time_start = time.time()
 
     base_point_info = get_points_from_clustering(
@@ -122,13 +130,54 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
     video = rearrange(video, 't c h w -> t h w c')
     pt_obj_cluster_dict = {}
 
+    # Extract depth features at tracked point locations
+    depth_tokens = None
+    if args.debug_mode:
+        time_start = time.time()
+    
+    if args.use_depth and depth_model is not None:
+        # Generate depth maps from video
+        depth_maps, _ = depth_model.generate_depth_map(video, disparity_to_depth=True)  # (T, H, W)
+        
+        # Normalize point coordinates for grid_sample with align_corners=True.
+        frame_height, frame_width = video.shape[1], video.shape[2]
+        pred_tracks_norm = pred_tracks.astype(np.float32).copy()
+        pred_tracks_norm[..., 0] = (
+            pred_tracks_norm[..., 0] / max(frame_width - 1, 1)
+        ) * 2.0 - 1.0
+        pred_tracks_norm[..., 1] = (
+            pred_tracks_norm[..., 1] / max(frame_height - 1, 1)
+        ) * 2.0 - 1.0
+        
+        # Sample depth at tracked point coordinates
+        depth_tokens = depth_model.sample_depth_at_tracks(
+            depth_maps, pred_tracks_norm, pred_visibility
+        )  # (T, N, 1)
+        
+        # Optionally save raw depth maps
+        if args.save_depth_maps:
+            depth_maps = torch.tensor(depth_maps).half()  # (T, H, W)
+    
+    if args.debug_mode:
+        time_end = time.time()
+        print(f"Time taken to extract depth features: {time_end - time_start} seconds")
+
     dump_dict = {
         'pred_tracks': torch.tensor(pred_tracks).half(),
+        'pred_tracks_norm': torch.tensor(pred_tracks_norm).half() if args.use_depth else None,
         'pred_visibility': torch.tensor(pred_visibility).bool(),
         'obj_ids': torch.tensor(cluster_ids_all_frames).long(),
         'point_queries': torch.tensor(point_queries).long(),
         **pt_obj_cluster_dict
     }
+    
+    # Add depth features only if they were computed
+    if depth_tokens is not None:
+        dump_dict['depth_features'] = depth_tokens.half()
+        
+        # Add raw depth maps if requested (memory intensive!)
+        if args.save_depth_maps and 'depth_maps' in locals():
+            dump_dict['depth_maps'] = depth_maps
 
     os.makedirs(os.path.dirname(feat_dump_path), exist_ok=True)
     pickle.dump(dump_dict, open(feat_dump_path, "wb"))
@@ -185,8 +234,31 @@ if __name__ == "__main__":
 
     parser.add_argument("--make_vis", action="store_true",
                         help="Make gifs")
+    
     parser.add_argument("--rerun", action="store_true",
                         help="Rerun the point tracking")
+    parser.add_argument("--use_depth", action="store_true",
+                        help="Whether to use depth features")
+    
+    parser.add_argument("--depth_encoder", type=str, default='vitl',
+                        help="Depth model encoder (vitl, vitb, vits, etc.)")
+    
+    parser.add_argument("--depth_input_size", type=int, default=518,
+                        help="Input size for depth model")
+    
+    parser.add_argument("--depth_max_res", type=int, default=1280,
+                        help="Maximum resolution for depth model")
+    
+    parser.add_argument("--use_metric_depth", action="store_true",
+                        help="Use metric depth instead of relative")
+    
+    parser.add_argument("--depth_fp32", action="store_true",
+                        help="Use float32 for depth model (default is float16)")
+    
+    parser.add_argument("--save_depth_maps", action="store_true",
+                        help="Save raw depth maps to pickle file (memory intensive)")
+    parser.add_argument("--device", type=str, default=None,
+                        help="Device to use for computation (cuda or cpu)")
 
     args = parser.parse_args()
 
@@ -199,12 +271,13 @@ if __name__ == "__main__":
     else:
         raise ValueError(f"Invalid clustering method: {args.clustering_method}")
     df = pd.read_csv(args.csv_path)
+    if len(df) == 0:
+        raise ValueError(f"No videos found in the csv file: {args.csv_path}")
     check_columns_in_df(df)
     if args.debug_mode:
-        df = df[df['video_name'] == '27k-12-1-2|P1|6116|6514.mp4']
         args.rerun = True
         args.make_vis = True
-        # df = df.iloc[:1]  # just running on the first sample for debugging
+        df = df.iloc[:1]  # just running on the first sample for debugging
 
     dump_name = f'cotracker3_{CLUSTER_STR}_fr_{args.num_frames_clustering}'
     if args.merge_ratio != 25 or args.num_iters != 11:  # if not default then add to dump name
@@ -214,11 +287,23 @@ if __name__ == "__main__":
     if args.fps is not None:
         dump_name += f'_fps_{args.fps}'
 
-    # base_featpath = '/fs/cfar-projects/actionloc/shirley/sam_based_debug/somethingv2'
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    # base_featpath = '/fs/cfar-pro jects/actionloc/shirley/sam_based_debug/somethingv2'
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu") if args.device is None else torch.device(args.device)
     setattr(args, 'device', device)
     cotracker = torch.hub.load("facebookresearch/co-tracker", "cotracker3_offline").to(device)
     feat_extractor = feature_extract()
+    
+    # Initialize depth model if requested
+    depth_model = None
+    if args.use_depth:
+        depth_model = DepthWrapper(config_dict={
+            "encoder": args.depth_encoder,
+            "input_size": args.depth_input_size,
+            "max_res": args.depth_max_res,
+            "fp32": args.depth_fp32,
+            "is_metrics": args.use_metric_depth,
+            "device": device
+        })
     for video_index, vid_info_row in df.iterrows():
         dataset = vid_info_row['dataset']
         video_path = vid_info_row['video_path']
@@ -233,5 +318,12 @@ if __name__ == "__main__":
         video_uniq_id = video_path.split('/')[-1].split('.')[0]
         feat_dump_name = f'{video_uniq_id}'
         ds_dump_path = os.path.join(args.base_feat_path, dump_name, dataset)
-        extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
-                        custom_fps=custom_fps)
+        extract_points(
+            args=args, 
+            cotracker=cotracker, 
+            feat_extractor=feat_extractor, 
+            depth_model=depth_model, 
+            video_path=video_path, 
+            ds_dump_path=ds_dump_path,
+            custom_fps=custom_fps
+        )

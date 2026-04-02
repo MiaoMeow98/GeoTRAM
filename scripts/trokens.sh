@@ -1,3 +1,8 @@
+#!/bin/bash
+#SBATCH --partition=main,students
+#SBATCH --gres=gpu:1
+#SBATCH --time=30:00:00
+
 export CONFIG_TO_USE=$1
 export NUM_GPUS=1
 export NUM_WORKERS=32
@@ -6,7 +11,6 @@ export N_WAY=5
 export K_SHOT=1
 export NUM_POINTS_TO_SAMPLE=256
 export POINT_INFO_NAME="cotracker3_bip_fr_32"
-#set wandb id to random 8 character string
 export WANDB_ID=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 8 | head -n 1)
 
 # if config to use has ssv2, set DATASET as ssv2 else set it to the name of the dataset

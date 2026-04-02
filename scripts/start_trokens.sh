@@ -3,9 +3,7 @@
 #SBATCH --constraint=l40
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=64G
-
-export CUDA_DEVICE_ORDER=PCI_BUS_ID
-nvidia-smi
+#SBATCH --partition=main,students
 
 # Set Config name (e.g., ssv2_small,ssv2_full, hmdb, k400, finegym)
 export CONFIG_TO_USE=ucf

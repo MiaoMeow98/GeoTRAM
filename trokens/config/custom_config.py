@@ -38,6 +38,8 @@ def add_custom_config(cfg):
     cfg.POINT_INFO.NAME = ''
     cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE = 256
     cfg.POINT_INFO.SAMPLING_TYPE = 'random'
+    cfg.POINT_INFO.POINT_DIM = 2
+    cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE = '2d'
     cfg.POINT_INFO.PT_FIX_SAMPLING_TRAIN = False
     cfg.POINT_INFO.PT_FIX_SAMPLING_TEST = False
     cfg.POINT_INFO.USE_PT_QUERY_MASK = False
@@ -58,4 +60,21 @@ def add_custom_config(cfg):
     cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE = False
     cfg.MODEL.APPEARANCE_MODULE_DISABLE = False
 
+    # depth config
+    cfg.MODEL.DEPTH = CfgNode()
+    cfg.MODEL.DEPTH.ENCODER = "vitl"
+    cfg.MODEL.DEPTH.INPUT_SIZE = 518
+    cfg.MODEL.DEPTH.MAX_RES = 1280
+    cfg.MODEL.DEPTH.FP32 = False
+    cfg.MODEL.DEPTH.IS_METRICS = False
+    cfg.MODEL.DEPTH.FOCAL_LENGTH_X = None
+    cfg.MODEL.DEPTH.FOCAL_LENGTH_Y = None
+    cfg.MODEL.DEPTH.CHECKPOINT_PATH = './vda_repo/checkpoints'
+    cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
+    cfg.MODEL.DEPTH.MAX_VIDEOS_PER_FORWARD = None
+    
+    cfg.MODEL.FUSION = CfgNode()
+    cfg.MODEL.FUSION.TYPE = 'add'
+    cfg.MODEL.FUSION.OUTPUT_DIM = 768
+    
     return cfg

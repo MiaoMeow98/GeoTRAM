@@ -511,8 +511,6 @@ def spherical_hod_optionC(vectors, num_bins, T_ori, start_t):
 
     return hist # [N, T, num_bins*num_bins]
 
-
-
 def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=True):
     '''
     Option C method introduces the acceleration factor based on Option B method

@@ -185,8 +185,6 @@ class HODMotionModule(nn.Module):
             (B, T, M, D)
 
         '''
-
-
       ########## self motion delta within a trajectory
         hod_motion_feas = self.ln2(self.fc2(hod_feat)) #  # (B, M, T, D4)
         motion_out_feas = hod_motion_feas.permute(0, 2, 1, 3)  # (B, T, M, D4)
