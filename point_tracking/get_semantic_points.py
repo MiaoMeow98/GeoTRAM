@@ -142,17 +142,38 @@ def get_points_from_clustering(args, video_frames, feat_extractor, debug_vis_roo
     """
     _, n_frames, h, w, _ = video_frames.shape
     #extracting dino features
-    dino_features, hidden_states_for_dpt = feat_extractor(video_frames, model_type='dino').squeeze() # (T, 16, 16, 768) #Added: hidden_states_for_dpt
-
-    depth_maps = feat_extractor.extract_depth_from_features(hidden_states_for_dpt) # (T, 1, H', W') extract depth from hidden states
+    dino_features, depth_maps = feat_extractor(video_frames, model_type='dino')
+    dino_features = dino_features.squeeze(0) # (T, 16, 16, 768) 
+    
     depth_maps_raw = depth_maps.clone()
+    
+    #Process depth maps to be on the same scale as dino features
     depth_maps = (depth_maps - depth_maps.mean()) / (depth_maps.std() + 1e-6) #Normalzing depth similar to dino features, so that clustering is not skewed by scale differences.
-    depth_maps = rearrange(depth_maps, 't 1 h w -> t h w') # (T, H', W')
-    depth_maps = depth_maps.unsqueeze(-1) # (T, H_feat, W_feat, 1)
-    depth_maps_feat = depth_maps  # (T, H_feat, W_feat, 1)
+    # depth_maps = rearrange(depth_maps, 't 1 h w -> t h w') # (T, H', W')
+    depth_maps_feat = depth_maps.unsqueeze(-1) # (T, H, W, 1)
+    
+    #TODO: we are resizing the depth map and there is 1 embedding to represent depth for a patch of 
+    #16*16 with feature embedding of 768. So would the feature overpower the depth?
+    # depth_maps shape: [32, 256, 256, 1]
+    # Convert to [32, 1, 256, 256] for interpolate
+    depth_maps_feat = depth_maps_feat.permute(0, 3, 1, 2)
 
-    # (T, H_feat, W_feat, 1) → (T, 1, H_feat, W_feat)
-    depth_maps_4d = depth_maps_raw.permute(0, 3, 1, 2)
+    # Downsample to patch grid size
+    depth_maps_feat = F.interpolate(
+        depth_maps_feat,
+        size=(16, 16),
+        mode='bilinear',
+        align_corners=False
+    )
+
+    # Convert back to [32, 16, 16, 1]
+    depth_maps_feat = depth_maps_feat.permute(0, 2, 3, 1)
+
+    print("Depth maps & features shape before processing", depth_maps_feat.shape, dino_features.shape)
+    features_with_depth = torch.cat([dino_features, depth_maps_feat], dim=-1) # shape (T, H_feat, W_feat, dino features +1)
+
+    # Process to use on image operations (T, 256, 256, 1) → (T, 1, 256, 256)
+    depth_maps_4d = depth_maps_raw.unsqueeze(-1).permute(0, 3, 1, 2)
 
     # Resize to (h, w)
     depth_maps_img = F.interpolate(
@@ -162,10 +183,9 @@ def get_points_from_clustering(args, video_frames, feat_extractor, debug_vis_roo
         align_corners=False
     )
 
-    # Back to (T, H, W, 1)
-    depth_maps = depth_maps_img.permute(0, 2, 3, 1)
-
-    features_with_depth = torch.cat([dino_features, depth_maps_feat], dim=-1) # shape (T, H_feat, W_feat, dino features +1)
+    # Back to (T, h, w 1)
+    depth_maps_img = depth_maps_img.permute(0, 2, 3, 1)
+    # print("Raw depth maps shape after resizing to image size", depth_maps.shape, h, w)
 
      # Apply clustering for all frame frame features
      #Clustering now considers both dino features and depth 
@@ -218,23 +238,35 @@ def get_points_from_clustering(args, video_frames, feat_extractor, debug_vis_roo
 
     # Now we have the points in (x,y) format, we can get the depth for those points from the depth maps, and create (x,y,z) points for better tracking.
     points_with_z_list = []
+
     for t, points in enumerate(points_list):
         if len(points) == 0:
-            points_with_z_list.append(torch.zeros((0, 3)))  # pad empty frames
+            # pad empty frames
+            points_with_z_list.append(np.zeros((0, 3), dtype=np.float32))
             continue
+        
         # points shape: (N_points, 2)
-        x, y = points[:, 0], points[:, 1]
-        # Get z from depth_maps (already normalized) at those locations
-        z = depth_maps[t, y.long(), x.long(), 0]  # (N_points,)
-        points_with_z = torch.stack([x, y, z], dim=-1)  # (N_points, 3)
+        x = points[:, 0].astype(int)  # column indices
+        y = points[:, 1].astype(int)  # row indices
+        
+        # clamp indices to valid range
+        x = np.clip(x, 0, depth_maps_img.shape[2] - 1)
+        y = np.clip(y, 0, depth_maps_img.shape[1] - 1)
+        
+        # extract depth values at those locations
+        z = depth_maps_img[t, y, x, 0]  # (N_points,)
+        
+        # stack (x, y, z) → (N_points, 3)
+        points_with_z = np.stack([x, y, z], axis=-1)
         points_with_z_list.append(points_with_z)
 
-    # Stack to tensor (T, N_max, 3) padded if needed
-    N_max = max([p.shape[0] for p in points_with_z_list])
-    points_with_z_padded = torch.stack([
-        torch.cat([p, torch.zeros((N_max - p.shape[0], 3))], dim=0) if p.shape[0] < N_max else p
+    # Pad each frame to max number of points (N_max)
+    N_max = max(p.shape[0] for p in points_with_z_list)
+
+    points_with_z_padded = np.stack([
+        np.vstack([p, np.zeros((N_max - p.shape[0], 3), dtype=np.float32)]) if p.shape[0] < N_max else p
         for p in points_with_z_list
-    ])
+    ])  # final shape: (T, N_max, 3)
 
 
     #return points_list, point_labels_list, component_labels_list

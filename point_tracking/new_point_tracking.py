@@ -28,7 +28,8 @@ np.random.seed(1234)
 random.seed(1234)
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-BASE_PATH = '/fs/cfar-projects/actionloc/camera_ready/tats_v2/dumps'
+# BASE_PATH = '/fs/cfar-projects/actionloc/camera_ready/tats_v2/dumps'
+BASE_PATH = '/home/s3644863/trokens-depth/dumps'
 
 os.environ['OPENBLAS_NUM_THREADS'] = '8'
 os.environ['MKL_NUM_THREADS'] = '8'
@@ -44,10 +45,16 @@ def check_columns_in_df(df):
     Raises:
         ValueError: If the dataframe does not have the required columns
     """
+    #Adding video_name since tht is a requirement later
+    # df = pd.read_csv('point_tracking/sample.csv')
+    # df['video_name'] = df['video_path'].apply(lambda x: x.split('/')[-1])
+    # df.to_csv('point_tracking/sample.csv', index=False)
+
     required_columns = ['video_path', 'dataset']
     for col in required_columns:
+        print("Printing", col)
         if col not in df.columns:
-            raise ValueError(f"Column {col} not found in the dataframe")
+            raise ValueError("Col missing", col)
 
 
 def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
@@ -70,8 +77,10 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
     # load video for DINO feat extractor
     vid_name = video_path.split('/')[-1].split('.')[0]
     debug_vis_dump_root = os.path.join(ds_dump_path, 'debug_vis', vid_name)
-    feat_dump_path = os.path.join(ds_dump_path, 'feat_dump', f'{vid_name}.pkl')
-    gif_dump_path = os.path.join(ds_dump_path, 'gif_dump', f'{vid_name}.gif')
+    # feat_dump_path = os.path.join(ds_dump_path, 'feat_dump', f'{vid_name}.pkl')
+    feat_dump_path = os.path.join(ds_dump_path, 'feat_dump', '{}.pkl'.format(vid_name))
+    # gif_dump_path = os.path.join(ds_dump_path, 'gif_dump', f'{vid_name}.gif')
+    gif_dump_path = os.path.join(ds_dump_path, 'gif_dump', '{}.gif'.format(vid_name))
     if os.path.exists(feat_dump_path) and not args.rerun:
         return True
 
@@ -80,7 +89,7 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
         num_frames=args.num_frames_clustering, sample_all_frames=False,
         fps=custom_fps if custom_fps is not None else args.fps)  # (B, T, C, H, W)
     if not video_loaded:
-        print(f"Video {vid_name} not loaded")
+        print("Video {} not loaded".format(vid_name))
         return None
     video_frames = rearrange(video_frames, 'b t c h w -> b t h w c')
     video_frames = video_frames.cpu().numpy()
@@ -98,7 +107,7 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
     if args.debug_mode:
         os.makedirs(debug_vis_dump_root, exist_ok=True)
         time_end = time.time()
-        print(f"Time taken to get points and labels: {time_end - time_start} seconds")
+        print("Time taken to get points and labels: {} seconds".format(time_end - time_start))
     torch.cuda.empty_cache()
 
     _, video, _ = load_video_pyvideo_reader(video_path, return_tensor=True, use_float=True,
@@ -116,7 +125,7 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
                                                  backward_tracking=True)
     if args.debug_mode:
         time_end = time.time()
-        print(f"Time taken to run cotracker: {time_end - time_start} seconds")
+        print("Time taken to run cotracker: {} seconds".format(time_end - time_start))
     point_queries = queries_points.cpu().squeeze(0).numpy()[:, 0]
     pred_tracks = pred_tracks.cpu().squeeze(0).numpy()
     pred_visibility = pred_visibility.cpu().squeeze(0).numpy()
@@ -129,9 +138,10 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
         'pred_visibility': torch.tensor(pred_visibility).bool(),
         'obj_ids': torch.tensor(cluster_ids_all_frames).long(),
         'point_queries': torch.tensor(point_queries).long(),
-        'point_coords': points_with_z_padded.float(), 
-        **pt_obj_cluster_dict
+        'point_coords': points_with_z_padded.astype(np.float32), 
+        #**pt_obj_cluster_dict
     }
+    dump_dict.update(pt_obj_cluster_dict)
 
     os.makedirs(os.path.dirname(feat_dump_path), exist_ok=True)
     pickle.dump(dump_dict, open(feat_dump_path, "wb"))
@@ -165,7 +175,7 @@ if __name__ == "__main__":
     parser.add_argument("--clustering_method", type=str, default='bipartite',
                         help="Clustering method to use")
 
-    parser.add_argument("--n_clusters", type=int, default=32,
+    parser.add_argument("--n_clusters", type=int, default=8,
                         help="Number of clusters")
 
     parser.add_argument("--num_points_per_entity", type=int, default=16,
@@ -196,11 +206,11 @@ if __name__ == "__main__":
     use_connected_components = args.use_connected_components
 
     if args.clustering_method == 'kmeans':
-        CLUSTER_STR = f'kmeans_n{args.n_clusters}'
+        CLUSTER_STR = 'kmeans_n{}'.format(args.n_clusters)
     elif args.clustering_method == 'bipartite':
         CLUSTER_STR = 'bip'
     else:
-        raise ValueError(f"Invalid clustering method: {args.clustering_method}")
+        raise ValueError("Invalid clustering method: {}".format(args.clustering_method))
     df = pd.read_csv(args.csv_path)
     check_columns_in_df(df)
     if args.debug_mode:
@@ -209,13 +219,13 @@ if __name__ == "__main__":
         args.make_vis = True
         # df = df.iloc[:1]  # just running on the first sample for debugging
 
-    dump_name = f'cotracker3_{CLUSTER_STR}_fr_{args.num_frames_clustering}'
+    dump_name = 'cotracker3_{}_fr_{}'.format(CLUSTER_STR, args.num_frames_clustering)
     if args.merge_ratio != 25 or args.num_iters != 11:  # if not default then add to dump name
-        dump_name += f'_m{args.merge_ratio}_i{args.num_iters}'
+        dump_name += '_m{}_i{}'.format(args.merge_ratio, args.num_iters)
     if use_connected_components:
         dump_name += '_concomp'
     if args.fps is not None:
-        dump_name += f'_fps_{args.fps}'
+        dump_name += '_fps_{}'.format(args.fps)
 
     # base_featpath = '/fs/cfar-projects/actionloc/shirley/sam_based_debug/somethingv2'
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -225,6 +235,7 @@ if __name__ == "__main__":
     for video_index, vid_info_row in df.iterrows():
         dataset = vid_info_row['dataset']
         video_path = vid_info_row['video_path']
+        print("Printing video path:", video_path)
         if 'duration' in vid_info_row:
             duration = vid_info_row['duration']
             if duration>90:
@@ -234,7 +245,7 @@ if __name__ == "__main__":
         else:
             custom_fps = None
         video_uniq_id = video_path.split('/')[-1].split('.')[0]
-        feat_dump_name = f'{video_uniq_id}'
+        feat_dump_name = '{}'.format(video_uniq_id)
         ds_dump_path = os.path.join(args.base_feat_path, dump_name, dataset)
         extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
                         custom_fps=custom_fps)

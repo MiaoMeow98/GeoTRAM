@@ -7,7 +7,7 @@ from clustering import TorchKMeansVectorizedCluster
 from transformers import DPTForDepthEstimation
 
 class feature_extract(nn.Module):
-    def __init__(self, predict_depth=False):
+    def __init__(self, predict_depth=True):
         super().__init__()
         # Currently dinov2 ase is hard coded
         #TODO: Pass it using argparse.
@@ -61,42 +61,44 @@ class feature_extract(nn.Module):
             # Stack and reshape
             x = torch.stack(processed_frames)
             x = x.to(self.device)
-
-            #hidden states to pass to depth head
-            backbone_outputs = self.dinov2.forward_features(x, return_all_tokens=True)
-            hidden_states_all = backbone_outputs['hidden_states'] 
             
+            # Not removing this for now, but we have to check if we are already doing this for depth
+            feat = self.dinov2.forward_features(x)
+            dino_feat = feat['x_norm_patchtokens']
+            
+            #Extract Depth_maps using hidden states from dino,
+            print("Features size", feat['x_norm_clstoken'].shape)
+            cls_token = feat['x_norm_clstoken'].unsqueeze(1)  # -> [batch_size, 1, 768]
+            hidden_states_for_dpt = self.dinov2.get_intermediate_layers(
+                x,
+                n=[2, 5, 8, 11],   # explicit layer indices
+                return_class_token=False,
+            )
+            expected_patch_tokens = (224 // 14) ** 2  # 256
+            # Slice to patch tokens only
+            hidden_states_for_dpt = [
+                h[:, -expected_patch_tokens:, :] for h in hidden_states_for_dpt
+            ]
+            
+            # Prepend CLS token back — DPT neck expects it at position 0
+            hidden_states_for_dpt = [
+                torch.cat([cls_token, h], dim=1) for h in hidden_states_for_dpt
+            ]
+            
+            patch_h = patch_w = 16
 
-            # Select layers 3,6,9,12 for DPT neck
-            dpt_out_indices = [3, 6, 9, 12]
-            hidden_states_for_dpt = [hidden_states_all[i] for i in dpt_out_indices]
-
-            hidden_states = backbone_outputs['x_norm_patchtokens']
-            # Get features - This is done above 
-            #feat = self.dinov2.forward_features(x)['x_norm_patchtokens']
+            neck_out = self.depth_neck(hidden_states_for_dpt, patch_h, patch_w)
+            depth_maps = self.depth_head(neck_out)
 
         else:
             raise ValueError(f"Invalid model type: {model_type}")
 
         # Reshape features
-        feat = rearrange(hidden_states, '(b t) p d -> b t p d', b=batch_size, t=num_frames)
-        patch_size = int(feat.shape[2] ** 0.5)                  # this can be returned to be used by the depth head. 
-        feat = rearrange(feat, 'b t (p q) d -> b t p q d', p=patch_size)
+        dino_feat = rearrange(dino_feat, '(b t) p d -> b t p d', b=batch_size, t=num_frames)
+        patch_size = int(dino_feat.shape[2] ** 0.5)                  # this can be returned to be used by the depth head. 
+        dino_feat = rearrange(dino_feat, 'b t (p q) d -> b t p q d', p=patch_size)
 
-        return feat, hidden_states_for_dpt
-
-    
-    @torch.no_grad()
-    def extract_depth_from_features(self, hidden_states_for_dpt): #patch_h and patch_w = patch_size
-        if not self.predict_depth:
-            return None
-        
-        patch_h_w = int(hidden_states_for_dpt[0].shape[1] ** 0.5) #Assumes square patch grid, which is true for ViT. If not, this needs to be modified to take separate patch_h and patch_w.
-        patch_h, patch_w = patch_h_w, patch_h_w 
-        
-        neck_out = self.depth_neck(hidden_states_for_dpt, patch_h, patch_w)
-        depth_maps = self.depth_head(neck_out)
-        return depth_maps
+        return dino_feat, depth_maps
 
 
     def cluster_features(self, feat, method='dbscan', n_clusters=8,
