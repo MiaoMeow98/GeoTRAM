@@ -320,7 +320,7 @@ def histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temp
     return final_hist
                                             
 
-# =============================================      Option A   (preserve_temporal=True in default)   ===================================================
+# =============================================      Option A   (delta=1, preserve_temporal=True in default)   ===================================================
 
 def depth_aware_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=True):
     """Get histogram of histogram of oriented depth-aware displacements for the 3D points
@@ -350,7 +350,7 @@ def depth_aware_histogram_of_oriented_displacements(points, num_bins, delta=1, p
     return final_hist # [N, T, num_bins*3]
 
 
-# =============================================      Option B  (preserve_temporal=True in default)   ===================================================
+# =============================================      Option B  (delta=1, preserve_temporal=True in default)    ===================================================
 
 def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=True):
     """Compute spherical histogram of oriented displacements for 3D trajectory points
@@ -432,7 +432,7 @@ def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, pre
 
 
 
-# =============================================      Option C  (preserve_temporal=True in default)   ===================================================
+# =============================================      Option C  (delta=1, preserve_temporal=True in default)    ===================================================
 
 def spherical_hod_optionC(vectors, num_bins, T_ori, start_t):
     """
