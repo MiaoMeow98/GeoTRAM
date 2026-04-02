@@ -393,6 +393,7 @@ class BaseDataset(torch.utils.data.Dataset):
             # Add depth as 3rd channel (z) if available
             if has_depth_features:
                 depth_for_hod = rearrange(depth_features_to_use.numpy(), 't n c -> n t c')  # [N, T, 1]
+                depth_for_hod = 2.0 * depth_for_hod - 1.0  # remap [0,1] → [-1,1] to match xy range
                 pt_for_hod = np.concatenate([pt_for_hod, depth_for_hod], axis=2)  # [N, T, 3]
             print("pt_for_hod shape after:", pt_for_hod.shape)
             

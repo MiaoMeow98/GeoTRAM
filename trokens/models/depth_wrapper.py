@@ -129,6 +129,9 @@ class DepthWrapper:
                 depth_max = depth.max()
             depth = (depth - depth_min) / (depth_max - depth_min + eps)
 
+        # Remap [0,1] → [-1,1] to match xy track normalization range
+        depth = 2.0 * depth - 1.0
+
         return depth
 
     def generate_depth_map(self, frames, target_fps=-1, disparity_to_depth=False):
