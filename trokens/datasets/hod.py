@@ -342,9 +342,9 @@ def depth_aware_histogram_of_oriented_displacements(points, num_bins, delta=1, p
         final_hist: Histogram of oriented displacements (N, num_bins*3)
     """
     
-    hod_xy = histogram_of_oriented_displacements(points[:, :, :2], num_bins, delta, preserve_temporal)
-    hod_xz = histogram_of_oriented_displacements(points[:, :, [0, 2]], num_bins, delta, preserve_temporal)
-    hod_yz = histogram_of_oriented_displacements(points[:, :, [1,2]], num_bins, delta, preserve_temporal)
+    hod_xy = histogram_of_oriented_displacements(points[:, :, :2], num_bins, delta, preserve_temporal) # [N, T, num_bins]
+    hod_xz = histogram_of_oriented_displacements(points[:, :, [0, 2]], num_bins, delta, preserve_temporal) # [N, T, num_bins]
+    hod_yz = histogram_of_oriented_displacements(points[:, :, [1,2]], num_bins, delta, preserve_temporal) # [N, T, num_bins]
     final_hist = np.concatenate([hod_xy, hod_xz, hod_yz], axis=-1)
     
     return final_hist # [N, T, num_bins*3]
