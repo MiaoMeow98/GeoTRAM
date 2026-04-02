@@ -318,14 +318,23 @@ def histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temp
                                                     num_bins, preserve_temporal)
     final_hist = forward_hist_vec + back_hist_vec
     return final_hist
+                                            
 
-def depth_aware_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=False):
+# =============================================      Option A   (delta=1, preserve_temporal=True in default)   ===================================================
+
+def depth_aware_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=True):
     """Get histogram of histogram of oriented depth-aware displacements for the 3D points
 
     Args:
         points (np.ndarray ): 
-            Depth-aware 3D points (N, T, 3) where the 3rd dimension is depth
-        num_bins (int): Number of bins to use for the histogram
+            Depth-aware 3D points (N, T, 3) where the 3rd dimension is depth and T = 8 in default;
+        num_bins (int): 
+            Number of bins to use for the histogram, default as 32 (from trokens);
+        delta (int):
+            default as 1;
+        preserve_temporal(bool):
+            whether to record the motion through the temporal dim;
+        
     
     Logic:
         we get HoD for xy, xz and yz planes and concatenate them to get the final histogram. For each plane, we compute the angle in that plane and use it to get the bins. The magnitude is the same for all planes and is used as weights for the bins.
@@ -333,29 +342,33 @@ def depth_aware_histogram_of_oriented_displacements(points, num_bins, delta=1, p
         final_hist: Histogram of oriented displacements (N, num_bins*3)
     """
     
-    hod_xy = histogram_of_oriented_displacements(points[:, :, :2], num_bins, delta, preserve_temporal)
-    hod_xz = histogram_of_oriented_displacements(points[:, :, [0, 2]], num_bins, delta, preserve_temporal)
-    hod_yz = histogram_of_oriented_displacements(points[:, :, [1,2]], num_bins, delta, preserve_temporal)
-    final_hist = np.concatenate([hod_xy, hod_xz, hod_yz], axis=-1)
+    hod_xy = histogram_of_oriented_displacements(points[:, :, :2], num_bins, delta, preserve_temporal) # [N, T, num_bins]
+    hod_xz = histogram_of_oriented_displacements(points[:, :, [0, 2]], num_bins, delta, preserve_temporal) # [N, T, num_bins]
+    hod_yz = histogram_of_oriented_displacements(points[:, :, [1,2]], num_bins, delta, preserve_temporal) # [N, T, num_bins]
+    hist = np.concatenate([hod_xy, hod_xz, hod_yz], axis=-1)
     
-    return final_hist
+    return hist # [N, T, num_bins*3]
 
-def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=False):
-    """Get histogram of spherical histogram  oriented displacements for the 3D points
+
+# =============================================      Option B  (delta=1, preserve_temporal=True in default)    ===================================================
+
+def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=True):
+    """Compute spherical histogram of oriented displacements for 3D trajectory points
 
     Args:
         points (np.ndarray ): 
-            Depth-aware 3D points (N, T, 3) where the 3rd dimension is depth
-        num_bins (int): Number of bins to use for the histogram
-            we assume that num_bins is same for theta and phi
+            Depth-aware 3D points (N, T, 3) where the 3rd dimension is depth and T is 8 in default;
+        num_bins (int): 
+            Number of bins to use for the histogram, 32 in default, we assume that num_bins is same for theta and phi;
+        delta (int):
+            default setting is 1;
+        preserve_temporal(bool):
+            whether to record the motion through the temporal dim;
     
-    Logic:
-        we get HoD for xy, xz and yz planes and concatenate them to get the final histogram. For each plane, we compute the angle in that plane and use it to get the bins. The magnitude is the same for all planes and is used as weights for the bins.
     Returns:
-        final_hist: Histogram of oriented displacements (N, num_bins*3)
+        1. preserve_temporal == False: Histogram of oriented displacements (N, num_bins*num_bins)
+        2. preserve_temporal == True: Histogram of oriented displacements with temporal dim (N, T, num_bins*num_bins)
     """
-    print("min: ", np.min(points))
-    print("max: ", np.max(points))
     disp_xyz = disp_wth_delta(points[:, :, [0, 1, 2]], delta)
     dx = disp_xyz[:, :, 0]
     dy = disp_xyz[:, :, 1]
@@ -385,30 +398,149 @@ def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, pre
     
     theta1 = (theta0 + 1) % num_bins
     phi1 = np.clip(phi0 + 1, 0, num_bins - 1)
-    
+
+    # # If we follow the trokens style: assign less weights to the closer bin, while more weights to the further bin
+    # w00 = theta_frac * phi_frac * magnitude
+    # w01 = theta_frac * (1-phi_frac) * magnitude
+    # w10 = (1-theta_frac) * phi_frac * magnitude
+    # w11 = (1-theta_frac) * (1-phi_frac) * magnitude
+
+    # Ours: standard bilinear interpolation on the spherical (theta, phi) grid
+    # assign more weights to the closer bin, while less weights to the further bin (e.g. k=2.4, then 0.6 weight to bin2 and 0.4 weight to bin3)
     w00 = (1 - theta_frac) * (1 - phi_frac) * magnitude_xyz
     w01 = (1 - theta_frac) * phi_frac * magnitude_xyz
     w10 = theta_frac * (1 - phi_frac) * magnitude_xyz
     w11 = theta_frac * phi_frac * magnitude_xyz
     
-    N,T = magnitude_xyz.shape
-    hist = np.zeros((N, num_bins * num_bins), dtype=np.float32)
-    
-    for n in range(N):
-        for t in range(T):
-            hist[n,theta0[n,t] * num_bins + phi0[n,t]] += w00[n,t]
-            hist[n,theta0[n,t] * num_bins + phi1[n,t]] += w01[n,t]
-            hist[n,theta1[n,t] * num_bins + phi0[n,t]] += w10[n,t]
-            hist[n,theta1[n,t] * num_bins + phi1[n,t]] += w11[n,t]
+    N, T_disp = magnitude_xyz.shape # T_disp is 7
+    hist_dim = num_bins * num_bins
 
-    return hist
+    if preserve_temporal:
+        hist = np.zeros((N, T_disp + 1, hist_dim), dtype=np.float32)
+        for n in range(N):
+            for t in range(T_disp):
+                tt = t + 1  # leave 0th temporal blank
+
+                hist[n, tt, theta0[n, t] * num_bins + phi0[n, t]] += w00[n, t]
+                hist[n, tt, theta0[n, t] * num_bins + phi1[n, t]] += w01[n, t]
+                hist[n, tt, theta1[n, t] * num_bins + phi0[n, t]] += w10[n, t]
+                hist[n, tt, theta1[n, t] * num_bins + phi1[n, t]] += w11[n, t]
+    else:
+        hist = np.zeros((N, hist_dim), dtype=np.float32)
+        for n in range(N):
+            for t in range(T_disp):
+                hist[n, theta0[n, t] * num_bins + phi0[n, t]] += w00[n, t]
+                hist[n, theta0[n, t] * num_bins + phi1[n, t]] += w01[n, t]
+                hist[n, theta1[n, t] * num_bins + phi0[n, t]] += w10[n, t]
+                hist[n, theta1[n, t] * num_bins + phi1[n, t]] += w11[n, t]
+
+    return hist # [N, T, num_bins*num_bins]
     
 
-def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=False, histogram_method=spherical_histogram_of_oriented_displacements):
-    disp_xyz = disp_wth_delta(points[:, :, [0, 1, 2]], delta)
-    displacement_hist = histogram_method(points, num_bins, delta, preserve_temporal)
-    acc_hist = histogram_method(disp_xyz, num_bins, delta, preserve_temporal)
-    return np.concatenate([displacement_hist, acc_hist], axis=-1)
+
+
+
+# =============================================      Option C  (delta=1, preserve_temporal=True in default)    ===================================================
+
+def spherical_hod_optionC(vectors, num_bins, T_ori, start_t):
+    """
+    Build spherical HoD features from a 3D vector sequence and place them
+    on the original time axis.
+
+    Args:
+        vectors (np.ndarray):
+            Shape (N, T_vec, 3). Can be velocity vectors or acceleration vectors.
+        num_bins (int):
+            Number of bins for theta and phi, default by 32 (from trokens).
+        T_ori (int):
+             default by 8 (from trokens).
+        start_t (int):
+            The first original time index at which vectors[:, 0] is defined.
+            For velocity: start_t = delta
+            For acceleration: start_t = 2 * delta
+
+    Returns:
+        np.ndarray:
+            Shape (N, T_ori, num_bins * num_bins)
+    """
+    dx = vectors[:, :, 0]
+    dy = vectors[:, :, 1]
+    dz = vectors[:, :, 2]
+    magnitude = np.linalg.norm(vectors, axis=-1)  # (N, T_vec)
+
+    theta = np.arctan2(dy, dx) / np.pi
+    theta = (theta + 1) / 2
+
+    phi = np.arctan2(dz, np.sqrt(dx**2 + dy**2))
+    phi = (phi + np.pi / 2) / np.pi
+
+    eps = 1e-8
+    theta = np.clip(theta, 0, 1 - eps)
+    phi = np.clip(phi, 0, 1 - eps)
+
+    theta_pos = theta * num_bins
+    phi_pos = phi * num_bins
+
+    theta_frac, theta0 = np.modf(theta_pos)
+    phi_frac, phi0 = np.modf(phi_pos)
+
+    theta0 = theta0.astype(int) % num_bins
+    phi0 = phi0.astype(int).clip(0, num_bins - 1)
+
+    theta1 = (theta0 + 1) % num_bins
+    phi1 = np.clip(phi0 + 1, 0, num_bins - 1)
+
+    w00 = (1 - theta_frac) * (1 - phi_frac) * magnitude
+    w01 = (1 - theta_frac) * phi_frac * magnitude
+    w10 = theta_frac * (1 - phi_frac) * magnitude
+    w11 = theta_frac * phi_frac * magnitude
+
+    N, T_vec = magnitude.shape
+    hist_dim = num_bins * num_bins
+    hist = np.zeros((N, T_ori, hist_dim), dtype=np.float32)
+
+    for n in range(N): 
+        for k in range(T_vec): 
+            t = start_t + k
+            if t >= T_ori:
+                break
+            hist[n, t, theta0[n, k] * num_bins + phi0[n, k]] += w00[n, k]
+            hist[n, t, theta0[n, k] * num_bins + phi1[n, k]] += w01[n, k]
+            hist[n, t, theta1[n, k] * num_bins + phi0[n, k]] += w10[n, k]
+            hist[n, t, theta1[n, k] * num_bins + phi1[n, k]] += w11[n, k]
+
+    return hist # [N, T, num_bins*num_bins]
+
+def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=True):
+    '''
+    Option C method introduces the acceleration factor based on Option B method
+    '''
+    T = points.shape[1]
+    
+    # velocity sequence
+    v_xyz = disp_wth_delta(points[:, :, [0, 1, 2]], delta) # [N, T-1, 3]
+
+    # acceleration sequence
+    a_xyz = disp_wth_delta(v_xyz, delta)  # [N, T-2, 3]
+
+    if preserve_temporal:
+        H_v = spherical_hod_optionC(v_xyz, num_bins=num_bins, T_ori=T, start_t=delta) # [N, T, 3]
+        H_a = spherical_hod_optionC(a_xyz, num_bins=num_bins, T_ori=T, start_t=2 * delta) # [N, T, 3]
+        hist = np.concatenate([H_v, H_a], axis=-1)
+
+    return hist  # [N, T, 2*num_bins*num_bins]
+
+
+# def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=False, histogram_method=spherical_histogram_of_oriented_displacements):
+#     disp_xyz = disp_wth_delta(points[:, :, [0, 1, 2]], delta)
+#     displacement_hist = histogram_method(points, num_bins, delta, preserve_temporal)
+#     acc_hist = histogram_method(disp_xyz, num_bins, delta, preserve_temporal)
+#     return np.concatenate([displacement_hist, acc_hist], axis=-1)
+
+
+
+
+
 
 def get_orientation_hist(points, num_bins, delta=1, preserve_temporal=False, orientation_hist_type='2d'):
     """Get histogram of oriented displacements for the points
