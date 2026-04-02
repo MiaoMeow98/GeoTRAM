@@ -398,7 +398,15 @@ def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, pre
     
     theta1 = (theta0 + 1) % num_bins
     phi1 = np.clip(phi0 + 1, 0, num_bins - 1)
-    
+
+    # # If we follow the trokens style: assign less weights to the closer bin, while more weights to the further bin
+    # w00 = theta_frac * phi_frac * magnitude
+    # w01 = theta_frac * (1-phi_frac) * magnitude
+    # w10 = (1-theta_frac) * phi_frac * magnitude
+    # w11 = (1-theta_frac) * (1-phi_frac) * magnitude
+
+    # Ours: standard bilinear interpolation on the spherical (theta, phi) grid
+    # assign more weights to the closer bin, while less weights to the further bin (e.g. k=2.4, then 0.6 weight to bin2 and 0.4 weight to bin3)
     w00 = (1 - theta_frac) * (1 - phi_frac) * magnitude_xyz
     w01 = (1 - theta_frac) * phi_frac * magnitude_xyz
     w10 = theta_frac * (1 - phi_frac) * magnitude_xyz
