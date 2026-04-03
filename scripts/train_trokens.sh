@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=trokens_training
+#SBATCH --job-name=trokens_training_ucf_3d_interplane
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=64G

@@ -90,8 +90,8 @@ class FusionModule(nn.Module):
         if self.use_cross_motion_module and cross_motion_feat is not None:
             fused_feature = fused_feature + cross_motion_feat
             fusion_info.append("cross_motion")
-        if fusion_info:
-            logger.debug(f"Fusion (ADD): combined {', '.join(fusion_info)} with semantic features. Output shape: {fused_feature.shape}")
+        # if fusion_info:
+        #     logger.debug(f"Fusion (ADD): combined {', '.join(fusion_info)} with semantic features. Output shape: {fused_feature.shape}")
         
         return fused_feature
 

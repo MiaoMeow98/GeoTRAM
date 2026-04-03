@@ -17,7 +17,7 @@ CONDA_ENV_NAME="trokens"
 CONDA_ENV_PREFIX="${CONDA_ROOT}/envs/${CONDA_ENV_NAME}"
 CONDA_SH="${CONDA_ROOT}/etc/profile.d/conda.sh"
 VIDEO_READER_LIBS="${CONDA_ENV_PREFIX}/lib/python3.10/site-packages/video_reader.libs"
-POINT_TRACKING_SCRIPT="${REPO_ROOT}/point_tracking/new_point_tracking_fast.py"
+POINT_TRACKING_SCRIPT="${REPO_ROOT}/point_tracking/new_point_tracking_fast_latseven.py"
 MANIFEST_SCRIPT="${REPO_ROOT}/point_tracking/generate_video_manifest_csv.py"
 
 source "${CONDA_SH}"
@@ -35,16 +35,15 @@ export PATH="${CONDA_ENV_PREFIX}/bin:${PATH}"
 export LD_LIBRARY_PATH="${VIDEO_READER_LIBS}:${CONDA_ENV_PREFIX}/lib:${LD_LIBRARY_PATH:-}"
 export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
 export MANIFEST_CSV="${OUTPUT_BASE}/video_manifest.csv"
-
+export CUDA_LAUNCH_BLOCKING=1 
 mkdir -p "${OUTPUT_BASE}" "${PT_OUTPUT}" "${DEPTH_OUTPUT}"
 
-python "${POINT_TRACKING_SCRIPT}" \
+CUDA_LAUNCH_BLOCKING=1 python "${POINT_TRACKING_SCRIPT}" \
     --csv_path "$MANIFEST_CSV" \
     --base_feat_path "$PT_OUTPUT" \
     --use_depth \
     --disparity_to_depth true \
     --save_depth_maps \
     --depth_batch_size 1 \
-    --depth_model_batch_size 1 \
     --depth_encoder vits \
     --device cuda

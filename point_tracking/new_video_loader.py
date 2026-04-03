@@ -28,7 +28,8 @@ def _to_batched_frames(frames, return_tensor=False, device=None):
 def load_video_pyvideo_reader(vid_path, return_tensor=False, device=None,
                               use_float=False, num_frames=8,
                               sample_all_frames=False, fps=None,
-                              seg_start_time=None, seg_end_time=None):
+                              seg_start_time=None, seg_end_time=None,
+                              backend="auto", return_backend=False):
     '''
     load video from file with regular interval sampling using Decord.
     Args:
@@ -48,7 +49,19 @@ def load_video_pyvideo_reader(vid_path, return_tensor=False, device=None,
     print(f"Processing {vid_path}...")
     assert os.path.exists(vid_path), f"Video file {vid_path} does not exist"
 
-
+    if backend == "pyav":
+        return load_video(
+            vid_path,
+            return_tensor=return_tensor,
+            device=device,
+            use_float=use_float,
+            num_frames=num_frames,
+            sample_all_frames=sample_all_frames,
+            fps=fps,
+            seg_start_time=seg_start_time,
+            seg_end_time=seg_end_time,
+            return_backend=return_backend,
+        )
     vr = PyVideoReader(vid_path)
 
     total_frames = len(vr)
@@ -89,6 +102,8 @@ def load_video_pyvideo_reader(vid_path, return_tensor=False, device=None,
     try:
         frames = vr.get_batch(frame_indices)  # T,H,W,C
     except Exception as exc:  # pylint: disable=broad-exception-caught
+        if backend == "pyvideo":
+            return (False, None, None, "pyvideo") if return_backend else (False, None, None)
         print(
             f"PyVideoReader failed on {vid_path}: {exc}. "
             "Falling back to PyAV decoding."
@@ -103,6 +118,7 @@ def load_video_pyvideo_reader(vid_path, return_tensor=False, device=None,
             fps=fps,
             seg_start_time=seg_start_time,
             seg_end_time=seg_end_time,
+            return_backend=return_backend,
         )
 
     # Convert to float if needed
@@ -112,12 +128,14 @@ def load_video_pyvideo_reader(vid_path, return_tensor=False, device=None,
     frames = _to_batched_frames(
         frames, return_tensor=return_tensor, device=device
     )
+    if return_backend:
+        return True, frames, frame_id_dict, "pyvideo"
     return True, frames, frame_id_dict
 
 
 def load_video(vid_path, return_tensor=False, device=None, use_float=False,
                num_frames=8, sample_all_frames=False, fps=None,
-               seg_start_time=None, seg_end_time=None):
+               seg_start_time=None, seg_end_time=None, return_backend=False):
     '''
     load video from webm file with regular interval sampling.
     Args:
@@ -138,7 +156,7 @@ def load_video(vid_path, return_tensor=False, device=None, use_float=False,
     try:
         container = av.open(vid_path)
     except (OSError, ValueError, Exception):
-        return False, None, None
+        return (False, None, None, "pyav") if return_backend else (False, None, None)
 
     # Get video stream
     stream = container.streams.video[0]
@@ -198,4 +216,6 @@ def load_video(vid_path, return_tensor=False, device=None, use_float=False,
         frames, return_tensor=return_tensor, device=device
     )
 
+    if return_backend:
+        return True, frames, frame_id_dict, "pyav"
     return True, frames, frame_id_dict

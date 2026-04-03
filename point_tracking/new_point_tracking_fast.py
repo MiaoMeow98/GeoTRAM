@@ -156,13 +156,14 @@ def prepare_tracking_item(
 
     if args.debug_mode:
         print(f"Loading video {video_path} for feature extraction")
-    video_loaded, video_frames, frames_id_dict = load_video_pyvideo_reader(
+    video_loaded, video_frames, frames_id_dict, decoder_backend = load_video_pyvideo_reader(
         video_path,
         return_tensor=True,
         use_float=False,
         num_frames=args.num_frames_clustering,
         sample_all_frames=False,
         fps=custom_fps,
+        return_backend=True,
     )
     if not video_loaded:
         print(f"Video {vid_name} not loaded")
@@ -196,14 +197,22 @@ def prepare_tracking_item(
         print(f"Time taken to get points and labels: {time.time() - time_start} seconds")
     torch.cuda.empty_cache()
 
-    _, video, _ = load_video_pyvideo_reader(
+    video_loaded, video, _ = load_video_pyvideo_reader(
         video_path,
         return_tensor=True,
         use_float=True,
         device=args.device,
         sample_all_frames=True,
         fps=custom_fps,
+        backend=decoder_backend,
     )
+    if not video_loaded:
+        return {
+            "status": "failed",
+            "video": vid_name,
+            "video_path": video_path,
+            "reason": f"video_full_load_failed_{decoder_backend}",
+        }
     if args.debug_mode:
         time_start = time.time()
     if args.use_grid:

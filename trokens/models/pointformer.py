@@ -18,7 +18,7 @@ from trokens.models.branches.motion_blocks import (
 from trokens.datasets.hod import get_orientation_hist
 from trokens.models.depth_wrapper import DepthWrapper, DepthEmbedder
 from trokens.models.fuser import FusionModule
-from trokens.utils.depth_utils import sample_depth_at_tracks_patch_version
+from trokens.utils.depth_utils import sample_depth_at_tracks_patch_version, sample_depth_at_tracks
 from .build import MODEL_REGISTRY
 
 
@@ -474,6 +474,9 @@ class Pointformer(nn.Module):
             skip_depth_extractor = input_to_use['skip_depth_extractor']
         else:
             skip_depth_extractor = False
+
+        depth_maps = None
+        depth_features = None
             
         if not self.cfg.MODEL.APPEARANCE_MODULE_DISABLE:
             if skip_feat_extractor:
@@ -496,7 +499,6 @@ class Pointformer(nn.Module):
                 else:
                     raise NotImplementedError('Feature extractor not implemented')
             
-            depth_maps = None
             if self.cfg.MODEL.USE_DEPTH:
                 if skip_depth_extractor:
                     batch_size, num_frames, _, height, width = x.shape
@@ -509,6 +511,7 @@ class Pointformer(nn.Module):
                     )
                 elif 'depth_maps' in metadata and self.use_precomputed_depth:
                     depth_maps = metadata['depth_maps'].to(x.device).float()
+                    depth_features = metadata['depth_features'].to(x.device).float() if 'depth_features' in metadata else None
                 elif self.depth_wrapper is not None:
                     depth_maps, _ = self.depth_wrapper.generate_depth_map_batch(x, disparity_to_depth=True)
                     # this handles batch, but is serial in nature
@@ -559,13 +562,17 @@ class Pointformer(nn.Module):
                 self.point_grid_size = int(sampled_feat.shape[2] ** 0.5)
                 
             if self.cfg.POINT_INFO.ENABLE and self.cfg.MODEL.USE_DEPTH:
+                if depth_maps is None:
+                    raise ValueError(
+                        "USE_DEPTH=True requires depth_maps for appearance depth fusion."
+                    )
                 sampled_depth_feat = sample_depth_at_tracks_patch_version(
-                    depth_maps, 
+                    depth_maps,
                     metadata['pred_tracks'],
                     feat_extract_mode=self.cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE,
                     dino_patch_size=self.patch_size,
                     device=x.device,
-                ) # [BS, T, N, 1]
+                )
                 sampled_depth_feat = self.depth_embedder(sampled_depth_feat) # [BS, T, N, D]
             else:
                 sampled_depth_feat = None 
@@ -578,8 +585,38 @@ class Pointformer(nn.Module):
             # sampled_feat = sampled_feat + hod_motion_feat
 
         if self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE:
-            cross_motion_feat = self.cross_motion_module(
-                metadata['pred_tracks'], metadata['pred_visibility'])
+            if self.cfg.POINT_INFO.POINT_DIM == 2:
+                cross_motion_feat = self.cross_motion_module(
+                    metadata['pred_tracks'], metadata['pred_visibility'])
+            elif self.cfg.POINT_INFO.POINT_DIM == 3:
+                if self.cfg.MODEL.USE_DEPTH and not self.cfg.MODEL.USE_PRECOMPUTED_DEPTH:
+                    depth_features = sample_depth_at_tracks(
+                        depth_maps,
+                        metadata['pred_tracks'],
+                        metadata['pred_visibility'],
+                        device=x.device,
+                    )
+                else:
+                    depth_features = None
+                    if "depth_features" in metadata and metadata["depth_features"] is not None:
+                        depth_features = metadata["depth_features"].to(x.device).float()
+                    elif "depth_maps" in metadata and metadata["depth_maps"] is not None:
+                        depth_features = sample_depth_at_tracks(
+                            metadata["depth_maps"].to(x.device).float(),
+                            metadata['pred_tracks'],
+                            metadata['pred_visibility'],
+                            device=x.device,
+                        )
+                    else:
+                        raise ValueError(
+                            "POINT_DIM=3 requires depth_features in metadata or depth_maps in metadata "
+                            "when depth_wrapper is not used."
+                        )
+                point_coords = torch.cat(
+                    [metadata['pred_tracks'].float(), depth_features.float()], dim=-1
+                )
+                cross_motion_feat = self.cross_motion_module(
+                    point_coords, metadata['pred_visibility'])
             # sampled_feat = sampled_feat + cross_motion_feat
 
         sampled_feat = self.fusion_module(
