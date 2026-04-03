@@ -67,7 +67,7 @@ class feature_extract(nn.Module):
             dino_feat = feat['x_norm_patchtokens']
             
             #Extract Depth_maps using hidden states from dino,
-            print("Features size", feat['x_norm_clstoken'].shape)
+            print("Features size", feat['x_norm_patchtokens'].shape)
             cls_token = feat['x_norm_clstoken'].unsqueeze(1)  # -> [batch_size, 1, 768]
             hidden_states_for_dpt = self.dinov2.get_intermediate_layers(
                 x,
