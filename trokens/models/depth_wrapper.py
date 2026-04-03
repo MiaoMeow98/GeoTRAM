@@ -94,19 +94,34 @@ class DepthWrapper:
         else:
             disp = torch.as_tensor(disparity_map, dtype=torch.float32)
 
+        def _safe_quantile(tensor, q, dim=None, keepdim=False, reduction_rate=0.4):
+            while True:
+                try: 
+                    return torch.quantile(tensor, q, dim=dim, keepdim=keepdim)
+                except: 
+                    logger.warning(f"Quantile computation failed for tensor of shape {tensor.shape}. Retrying with smaller tensor.")
+                    if tensor.shape[0] <= 1:
+                        raise RuntimeError("Tensor too small for quantile computation.")
+                    tensor = tensor[:int(tensor.shape[0] * (1 - reduction_rate))]
+                    
         batched = disp.ndim == 4
+        # quantile function can explode with large tensors
+        # reference: https://github.com/pytorch/pytorch/issues/64947 
+        # issue is the length of a tensor exceeds 2^31-1, which can happen with large video frames
+        # as input is T*H*W 
+        # quick patch: select a subset of frames if a video is too long
+        # reduce the tensor by 40% of frames T until qunatile runs and use it as good enough proxy
         if batched:
             batch_size = disp.shape[0]
-            flat_disp = disp.reshape(batch_size, -1)
-            d_min = torch.quantile(flat_disp, 0.02, dim=1, keepdim=True)
-            d_max = torch.quantile(flat_disp, 0.98, dim=1, keepdim=True)
+            d_min = _safe_quantile(disp.reshape(batch_size, -1), 0.02, dim=1, keepdim=True)
+            d_max = _safe_quantile(disp.reshape(batch_size, -1), 0.98, dim=1, keepdim=True)
 
             range_ratio = torch.clamp(d_max / (d_min + eps), max=max_range_ratio)
             d_min_adj = (d_max / range_ratio).view(batch_size, 1, 1, 1)
             d_max_adj = d_max.view(batch_size, 1, 1, 1)
         else:
-            d_min = torch.quantile(disp.reshape(-1), 0.02)
-            d_max = torch.quantile(disp.reshape(-1), 0.98)
+            d_min = _safe_quantile(disp.reshape(-1), 0.02)
+            d_max = _safe_quantile(disp.reshape(-1), 0.98)
 
             range_ratio = torch.clamp(d_max / (d_min + eps), max=max_range_ratio)
             d_min_adj = d_max / range_ratio

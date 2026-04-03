@@ -34,6 +34,16 @@ os.environ["OPENBLAS_NUM_THREADS"] = "8"
 os.environ["MKL_NUM_THREADS"] = "8"
 # pylint: disable=redefined-outer-name
 
+def parse_bool(value):
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in ("1", "true", "t", "yes", "y", "on"):
+        return True
+    if text in ("0", "false", "f", "no", "n", "off"):
+        return False
+    return True
+
 def check_columns_in_df(df):
     required_columns = ["video_path", "dataset"]
     for col in required_columns:
@@ -252,7 +262,10 @@ def process_depth_batch(batch_items, depth_model):
         return []
 
     video_batch = torch.stack([item["video_tensor"] for item in batch_items], dim=0)
-    depth_maps_batch, _ = depth_model.generate_depth_map_batch(video_batch, disparity_to_depth=True)
+    depth_maps_batch, _ = depth_model.generate_depth_map_batch(
+        video_batch,
+        disparity_to_depth=batch_items[0]["disparity_to_depth"],
+    )
 
     results = []
     for item, depth_maps in zip(batch_items, depth_maps_batch):
@@ -290,7 +303,10 @@ def process_depth_item(item, depth_model):
         item["video_tensor"].cpu().numpy(),
         "t c h w -> t h w c",
     )
-    depth_maps, _ = depth_model.generate_depth_map(video_np, disparity_to_depth=True)
+    depth_maps, _ = depth_model.generate_depth_map(
+        video_np,
+        disparity_to_depth=item["disparity_to_depth"],
+    )
 
     height, width = depth_maps.shape[-2:]
     pred_tracks_norm = item["pred_tracks"].astype(np.float32).copy()
@@ -394,6 +410,13 @@ if __name__ == "__main__":
     parser.add_argument("--make_vis", action="store_true", help="Make gifs")
     parser.add_argument("--rerun", action="store_true", help="Rerun the point tracking")
     parser.add_argument("--use_depth", action="store_true", help="Whether to use depth features")
+    parser.add_argument(
+        "--disparity_to_depth",
+        dest="disparity_to_depth",
+        type=parse_bool,
+        default=True,
+        help="Convert disparity to (normalized) depth before sampling (default: true)",
+    )
     parser.add_argument(
         "--depth_encoder",
         type=str,
@@ -522,6 +545,7 @@ if __name__ == "__main__":
             saved_count += 1
             continue
 
+        item["disparity_to_depth"] = args.disparity_to_depth
         shape_key = tuple(item["video_tensor"].shape)
         batch_items = pending_batches.setdefault(shape_key, [])
         batch_items.append(item)
