@@ -138,7 +138,7 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
         'pred_visibility': torch.tensor(pred_visibility).bool(),
         'obj_ids': torch.tensor(cluster_ids_all_frames).long(),
         'point_queries': torch.tensor(point_queries).long(),
-        'point_coords': points_with_z_padded.astype(np.float32), 
+        'point_coords': points_with_z_padded.astype(np.float32) , 
         #**pt_obj_cluster_dict
     }
     dump_dict.update(pt_obj_cluster_dict)
