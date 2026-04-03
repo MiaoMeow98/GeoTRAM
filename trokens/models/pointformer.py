@@ -18,6 +18,7 @@ from trokens.models.branches.motion_blocks import (
 from trokens.datasets.hod import get_orientation_hist
 from trokens.models.depth_wrapper import DepthWrapper, DepthEmbedder
 from trokens.models.fuser import FusionModule
+from trokens.utils.depth_utils import sample_depth_at_tracks_patch_version
 from .build import MODEL_REGISTRY
 
 
@@ -85,6 +86,7 @@ class Pointformer(nn.Module):
         self.attn_drop_rate = cfg.MF.ATTN_DROPOUT
         self.head_act = cfg.MF.HEAD_ACT
         self.cfg = cfg
+        self.use_precomputed_depth = cfg.MODEL.USE_PRECOMPUTED_DEPTH
         self.num_patches = (224 // self.patch_size) ** 2
         if cfg.POINT_INFO.ENABLE:
             self.point_grid_size = self.get_point_grid_size()
@@ -252,19 +254,22 @@ class Pointformer(nn.Module):
         else:
             raise NotImplementedError('Feature extractor not implemented')
 
-        if cfg.MODEL.USE_DEPTH:
+        if cfg.MODEL.USE_DEPTH and not self.use_precomputed_depth:
             print("Initializing depth wrapper")
             self.depth_wrapper = DepthWrapper(cfg.MODEL.DEPTH)
             self.depth_feat_dict = dict()
             self.depth_wrapper.video_depth_anything.eval()
             self.depth_wrapper.video_depth_anything = self.depth_wrapper.video_depth_anything.to(device)
+        else:
+            self.depth_wrapper = None
+
+        if cfg.MODEL.USE_DEPTH:
             self.depth_embedder = DepthEmbedder(
                 cfg.MODEL.DEPTH_EMBEDDER,
                 dino_dim=self.dino_feat_size,
                 project_to_dino_dim=cfg.MODEL.FUSION.TYPE=='add',
             ).to(device)
         else:
-            self.depth_wrapper = None
             self.depth_embedder = None
               
         if cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE:
@@ -502,14 +507,18 @@ class Pointformer(nn.Module):
                         width,
                         device=x.device,
                     )
-                elif 'depth_maps' in metadata:
+                elif 'depth_maps' in metadata and self.use_precomputed_depth:
                     depth_maps = metadata['depth_maps'].to(x.device).float()
-                else:
+                elif self.depth_wrapper is not None:
                     depth_maps, _ = self.depth_wrapper.generate_depth_map_batch(x, disparity_to_depth=True)
                     # this handles batch, but is serial in nature
                     #generate_depth_map_batch_adapted is true batched processing, BUT
                     # it can OOM if the bs is too big so should start with the
                     # generate_depth_map_batch version 
+                else:
+                    raise ValueError(
+                        "USE_DEPTH=True requires depth_maps in metadata or depth_wrapper to be provided."
+                    )
             
             if self.cfg.MF.USE_BASE_POS_EMBED:
                 feat_to_use = self.add_st_pos_embeddings(feat_to_use)
@@ -550,11 +559,12 @@ class Pointformer(nn.Module):
                 self.point_grid_size = int(sampled_feat.shape[2] ** 0.5)
                 
             if self.cfg.POINT_INFO.ENABLE and self.cfg.MODEL.USE_DEPTH:
-                sampled_depth_feat = self.depth_wrapper.sample_depth_at_tracks_patch_version(
+                sampled_depth_feat = sample_depth_at_tracks_patch_version(
                     depth_maps, 
                     metadata['pred_tracks'],
                     feat_extract_mode=self.cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE,
-                    dino_patch_size=self.patch_size
+                    dino_patch_size=self.patch_size,
+                    device=x.device,
                 ) # [BS, T, N, 1]
                 sampled_depth_feat = self.depth_embedder(sampled_depth_feat) # [BS, T, N, D]
             else:

@@ -201,6 +201,7 @@ _C.MODEL.RESNET_REDUCE_DIM = False
 # Depth anything options
 # ---------------------------------------------------------------------------- #
 _C.MODEL.USE_DEPTH = False
+_C.MODEL.USE_PRECOMPUTED_DEPTH = True
 
 # Depth module configuration
 _C.MODEL.DEPTH = CfgNode()
@@ -325,7 +326,8 @@ _C.MF.RANDOM_POINTS = False
 # -----------------------------------------------------------------------------
 _C.MODEL.FUSION = CfgNode()
 _C.MODEL.FUSION.TYPE = "add"  # 'concat', 'add'
-_C.MODEL.FUSION.OUTPUT_DIM = None  
+_C.MODEL.FUSION.OUTPUT_DIM = None # if none, determined by fusion type  
+
 # -----------------------------------------------------------------------------
 # Data options
 # -----------------------------------------------------------------------------

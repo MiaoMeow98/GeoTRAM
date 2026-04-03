@@ -42,8 +42,9 @@ python "${POINT_TRACKING_SCRIPT}" \
     --csv_path "$MANIFEST_CSV" \
     --base_feat_path "$PT_OUTPUT" \
     --use_depth \
+    --disparity_to_depth true \
     --save_depth_maps \
     --depth_batch_size 1 \
     --depth_model_batch_size 1 \
-    --depth_encoder vitb \
+    --depth_encoder vits \
     --device cuda

@@ -75,6 +75,6 @@ def add_custom_config(cfg):
     
     cfg.MODEL.FUSION = CfgNode()
     cfg.MODEL.FUSION.TYPE = 'add'
-    cfg.MODEL.FUSION.OUTPUT_DIM = 768
+    cfg.MODEL.FUSION.OUTPUT_DIM = None
     
     return cfg
