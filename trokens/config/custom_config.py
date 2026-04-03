@@ -66,4 +66,29 @@ def add_custom_config(cfg):
     cfg.MODEL.DEPTH_HEAD.FREEZE = True       # freeze depth head weights
     cfg.MODEL.DEPTH_HEAD.PRETRAINED_PATH = '/home/s3644863/trokens-depth/checkpoints/dpt_depth_head.pth'  # TO be updated
 
+    # depth embedder config
+    cfg.MODEL.DEPTH_EMBEDDER = CfgNode()
+    cfg.MODEL.DEPTH_EMBEDDER.INPUT_DEPTH_MAP_DIM = 256  # P*P where P=16
+    cfg.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM = 32
+
+    # depth wrapper config
+    cfg.MODEL.DEPTH = CfgNode()
+    cfg.MODEL.DEPTH.ENCODER = 'vitl'
+    cfg.MODEL.DEPTH.INPUT_SIZE = 518
+    cfg.MODEL.DEPTH.MAX_RES = 1280
+    cfg.MODEL.DEPTH.FP32 = False
+    cfg.MODEL.DEPTH.IS_METRICS = False
+    cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
+    cfg.MODEL.DEPTH.MAX_VIDEOS_PER_FORWARD = None
+
+    # fusion config
+    cfg.MODEL.FUSION = CfgNode()
+    cfg.MODEL.FUSION.TYPE = 'concat'  # or 'add'
+    cfg.MODEL.FUSION.OUTPUT_DIM = 768  # dino_dim
+
+    # depth config
+    cfg.MODEL.USE_DEPTH = False
+    cfg.MODEL.USE_PRECOMPUTED_DEPTH = False
+    cfg.USE_DINO_DEPTH = False
+
     return cfg
