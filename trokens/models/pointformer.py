@@ -16,7 +16,23 @@ from trokens.models.branches.motion_blocks import (
     HODMotionModule
 )
 from trokens.datasets.hod import get_orientation_hist
+from trokens.models.depth_wrapper import DepthWrapper, DepthEmbedder
+from trokens.models.fuser import FusionModule
+from trokens.utils.depth_utils import sample_depth_at_tracks_patch_version
 from .build import MODEL_REGISTRY
+
+
+def _get_hod_base_dim(cfg):
+    """Return the base HoD feature dimension for the configured orientation_hist_type."""
+    num_bins = cfg.POINT_INFO.HOD.NUM_BINS
+    hist_type = cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE
+    if hist_type == '3d_interplane':
+        return num_bins * 3
+    elif hist_type == '3d_spherical':
+        return num_bins * num_bins
+    elif hist_type == '3d_spatio_temporal':
+        return num_bins * num_bins * 2
+    return num_bins
 
 # pylint: disable=unused-argument,redefined-builtin
 
@@ -26,6 +42,7 @@ class Pointformer(nn.Module):
     """
     def __init__(self, cfg):
         super().__init__()
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.img_size = cfg.DATA.TRAIN_CROP_SIZE
         # self.patch_size = cfg.MF.PATCH_SIZE
         if cfg.MODEL.FEAT_EXTRACTOR == "dino":
@@ -47,14 +64,14 @@ class Pointformer(nn.Module):
         else:
             raise NotImplementedError('Feature extractor not implemented')
 
-
         self.in_chans = cfg.MF.CHANNELS
         if cfg.TRAIN.DATASET == "epickitchens" and cfg.TASK == 'classification':
             self.num_classes = [97, 300]
         else:
             self.num_classes = cfg.MODEL.NUM_CLASSES
 
-        self.depth = cfg.MF.DEPTH
+        # MF options
+        self.depth = cfg.MF.DEPTH # Depth of transformer
         self.num_heads = cfg.MF.NUM_HEADS
         self.mlp_ratio = cfg.MF.MLP_RATIO
         self.qkv_bias = cfg.MF.QKV_BIAS
@@ -69,13 +86,34 @@ class Pointformer(nn.Module):
         self.attn_drop_rate = cfg.MF.ATTN_DROPOUT
         self.head_act = cfg.MF.HEAD_ACT
         self.cfg = cfg
+        self.use_precomputed_depth = cfg.MODEL.USE_PRECOMPUTED_DEPTH
         self.num_patches = (224 // self.patch_size) ** 2
         if cfg.POINT_INFO.ENABLE:
             self.point_grid_size = self.get_point_grid_size()
-
         else:
             self.point_grid_size = int(self.num_patches ** 0.5)
 
+        # fusion module logic
+        if cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
+            if cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
+                feat_dim = _get_hod_base_dim(cfg) * 7
+            else:
+                feat_dim = _get_hod_base_dim(cfg)
+        else:
+            feat_dim = 0
+            
+        self.fusion_module = FusionModule(
+            fusion_type= cfg.MODEL.FUSION.TYPE,
+            semantic_feat_dim = self.dino_feat_size,
+            use_depth = cfg.MODEL.USE_DEPTH,
+            depth_emb_dim= cfg.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM,
+            use_hod_motion_module= cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE,
+            hod_motion_feat_dim= feat_dim,
+            use_cross_motion_module= cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE,
+            cross_motion_feat_dim= self.embed_dim,
+            output_dim= cfg.MODEL.FUSION.OUTPUT_DIM
+        ).to(device)
+                
         # CLS token
         if cfg.MODEL.USE_CLS_TOKEN:
             self.cls_token = nn.Parameter(torch.zeros(1, 1, self.embed_dim))
@@ -84,7 +122,6 @@ class Pointformer(nn.Module):
             self.cls_token = nn.Identity()
 
         # # Positional embedding
-
         self.pos_drop = nn.Dropout(p=cfg.MF.POS_DROPOUT)
 
         dpr = [x.item() for x in torch.linspace(
@@ -95,7 +132,7 @@ class Pointformer(nn.Module):
             # pt_attention is introduced, for now its just space-time attention
             _block = TrajectoryAttentionBlock(
                 cfg = cfg,
-                dim=self.embed_dim,
+                dim=self.fusion_module.output_dim,
                 num_heads=self.num_heads,
                 mlp_ratio=self.mlp_ratio,
                 qkv_bias=self.qkv_bias,
@@ -110,7 +147,7 @@ class Pointformer(nn.Module):
 
             blocks.append(_block)
         self.blocks = nn.ModuleList(blocks)
-        self.norm = norm_layer(self.embed_dim)
+        self.norm = norm_layer(self.fusion_module.output_dim)
         if self.cfg.MODEL.APPEARANCE_MODULE_DISABLE:
             assert (
             self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE or
@@ -167,8 +204,6 @@ class Pointformer(nn.Module):
         self.space_pos_drop = nn.Dropout(p=cfg.MF.POS_DROPOUT)
         self.time_pos_drop = nn.Dropout(p=cfg.MF.POS_DROPOUT)
 
-
-
         self.spatial_pos_embed_drop = nn.Dropout(p=cfg.MF.POS_DROPOUT)
         self.layer_to_use = None
 
@@ -177,21 +212,41 @@ class Pointformer(nn.Module):
         self.apply(self._init_weights)
         if cfg.MODEL.FEAT_EXTRACTOR == "dino":
             dino_config  = cfg.MODEL.DINO_CONFIG
+            # Set default TORCH_HOME if not already set
+            if 'TORCH_HOME' not in os.environ:
+                os.environ['TORCH_HOME'] = os.path.expanduser('~/.cache/torch')
+                
             local_path = os.path.join(os.environ['TORCH_HOME'], 'hub')
             if 'v2' in dino_config:
-                local_path = os.path.join(local_path , 'facebookresearch_dinov2_main')
-                self.dino = torch.hub.load(local_path, dino_config, source='local')
+                hub_repo = 'facebookresearch_dinov2_main'
             else:
-                local_path = os.path.join(local_path , 'facebookresearch_dino_main')
-                self.dino = torch.hub.load(local_path, dino_config, source='local')
+                hub_repo = 'facebookresearch_dino_main'
+                
+            local_path = os.path.join(local_path, hub_repo)
+               
+            # Try to load from local path first, fallback to github if not found
+            try:
+                if os.path.exists(local_path):
+                    self.dino = torch.hub.load(local_path, dino_config, source='local')
+                else:
+                    # Fallback to github source which will download automatically
+                    if 'v2' in dino_config:
+                        self.dino = torch.hub.load('facebookresearch/dinov2', dino_config)
+                    else:
+                        self.dino = torch.hub.load('facebookresearch/dino:main', dino_config)
+            except Exception as e:
+                raise RuntimeError(f"Failed to load DINO model '{dino_config}' from local path '{local_path}' "
+                                 f"and from GitHub. Error: {str(e)}")
+            
+            if 'v2' not in dino_config and hasattr(self.dino, 'num_register_tokens'):
                 self.dino.num_register_tokens = 0
-
+                
             self.feat_dict = dict()
             #output of last norm to be taken.
             layer = self.dino.norm
             self.hook = layer.register_forward_hook(self.hook_fn(self.feat_dict, 'dino'))
 
-            self.dino.cuda()
+            self.dino = self.dino.to(device)
             # Set all DINO parameters to not require gradients
             for param in self.dino.parameters():
                 param.requires_grad = False
@@ -199,25 +254,44 @@ class Pointformer(nn.Module):
         else:
             raise NotImplementedError('Feature extractor not implemented')
 
+        if cfg.MODEL.USE_DEPTH and not self.use_precomputed_depth:
+            print("Initializing depth wrapper")
+            self.depth_wrapper = DepthWrapper(cfg.MODEL.DEPTH)
+            self.depth_feat_dict = dict()
+            self.depth_wrapper.video_depth_anything.eval()
+            self.depth_wrapper.video_depth_anything = self.depth_wrapper.video_depth_anything.to(device)
+        else:
+            self.depth_wrapper = None
+
+        if cfg.MODEL.USE_DEPTH:
+            self.depth_embedder = DepthEmbedder(
+                cfg.MODEL.DEPTH_EMBEDDER,
+                dino_dim=self.dino_feat_size,
+                project_to_dino_dim=cfg.MODEL.FUSION.TYPE=='add',
+            ).to(device)
+        else:
+            self.depth_embedder = None
+              
         if cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE:
             self.cross_motion_module = CrossMotionModule(
                 out_feature_dim=self.embed_dim,
                 num_patches=self.num_patches,
-                in_fea_dim_crossmotion=2*self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE,
+                in_fea_dim_crossmotion=self.cfg.POINT_INFO.POINT_DIM * self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE,
             )
 
         if cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
             if cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
                 #TODO(pulkit): make this dynamic
                 assert cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID_LEVELS == 3, 'hard coded for now'
-                feat_dim = cfg.POINT_INFO.HOD.NUM_BINS * 7
+                feat_dim = _get_hod_base_dim(cfg) * 7
             else:
-                feat_dim = cfg.POINT_INFO.HOD.NUM_BINS
+                feat_dim = _get_hod_base_dim(cfg)
             self.hod_motion_module = HODMotionModule(
                 in_feature_dim=feat_dim,
                 out_feature_dim=self.embed_dim,
                 num_patches=self.num_patches,
             )
+            
 
     def hook_fn(self, feat_dict, layer_name):
         """Hook function to extract features of specific layers"""
@@ -239,7 +313,6 @@ class Pointformer(nn.Module):
                 'grad_in': np.around(grad_in_norm, 3)
             }
         return hook
-
 
     def init_weights(self):
         """Initialize weights"""
@@ -269,12 +342,10 @@ class Pointformer(nn.Module):
         """Get classifier"""
         return self.head
 
-
     def get_point_grid_size(self):
         """Get point grid size"""
         all_divisors = divisors(self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE)
         return all_divisors[len(all_divisors) // 2]
-
 
     def get_dino_features(self, x):
         """ Get DINO features
@@ -300,7 +371,6 @@ class Pointformer(nn.Module):
                          self.dino_num_patch_side, feat_size)
 
         return feat
-
 
     def pt_forward(self, x, metadata):
         """ Forward pass for point tracking based transformer model.
@@ -398,14 +468,22 @@ class Pointformer(nn.Module):
             skip_feat_extractor = input_to_use['skip_feat_extractor']
         else:
             skip_feat_extractor = False
+            
+        if 'skip_depth_extractor' in input_to_use:
+            skip_depth_extractor = input_to_use['skip_depth_extractor']
+        else:
+            skip_depth_extractor = False
+            
         if not self.cfg.MODEL.APPEARANCE_MODULE_DISABLE:
             if skip_feat_extractor:
                 embed_dim = self.embed_dim
                 batch_size, num_frames = x.shape[:2]
-                feat_to_use = torch.randn(batch_size, num_frames,
-                                            int(self.num_patches**0.5),
-                                            int(self.num_patches**0.5),
-                                            embed_dim).to(x.device)
+                feat_to_use = torch.randn(
+                    batch_size, num_frames,
+                    int(self.num_patches**0.5),
+                    int(self.num_patches**0.5),
+                    embed_dim
+                ).to(x.device)
             else:
                 if self.cfg.MODEL.FEAT_EXTRACTOR == "dino":
                     feat_to_use = self.get_dino_features(x)
@@ -416,20 +494,56 @@ class Pointformer(nn.Module):
 
                 else:
                     raise NotImplementedError('Feature extractor not implemented')
-
+            
+            depth_maps = None
+            if self.cfg.MODEL.USE_DEPTH:
+                if skip_depth_extractor:
+                    batch_size, num_frames, _, height, width = x.shape
+                    depth_maps = torch.randn(
+                        batch_size,
+                        num_frames,
+                        height,
+                        width,
+                        device=x.device,
+                    )
+                elif 'depth_maps' in metadata and self.use_precomputed_depth:
+                    depth_maps = metadata['depth_maps'].to(x.device).float()
+                elif self.depth_wrapper is not None:
+                    depth_maps, _ = self.depth_wrapper.generate_depth_map_batch(x, disparity_to_depth=True)
+                    # this handles batch, but is serial in nature
+                    #generate_depth_map_batch_adapted is true batched processing, BUT
+                    # it can OOM if the bs is too big so should start with the
+                    # generate_depth_map_batch version 
+                elif self.cfg.USE_DINO_DEPTH:
+                    batch_size, num_frames, C, H, W = x.shape
+                    x = x.view(-1, C, H, W)
+                    cls_token = self.feat_dict['dino'][:, 0].unsqueeze(1)
+                    hidden_states_for_dpt = self.dino.get_intermediate_layers(
+                        x,
+                        n=[2, 5, 8, 11],   # explicit layer indices
+                        return_class_token=False,
+                    )
+                    depth_maps = self.depth_wrapper.get_dino_depth(feat_to_use, hidden_states_for_dpt, cls_token)
+                else:
+                    raise ValueError(
+                        "USE_DEPTH=True requires depth_maps in metadata or depth_wrapper to be provided."
+                    )
+            
             if self.cfg.MF.USE_BASE_POS_EMBED:
                 feat_to_use = self.add_st_pos_embeddings(feat_to_use)
-
+                # ? does depth need positional embedding?
 
             if self.cfg.POINT_INFO.ENABLE:
+                # obtaining semantic features at the tracked point locations using grid sampling
                 bs, num_frames = feat_to_use.shape[:2]
                 feat_to_use = rearrange(feat_to_use, 'b t p q d -> (b t) p q d')
-                feat_to_use = rearrange(feat_to_use, 'b p q d -> b d p q')
+                feat_to_use = rearrange(feat_to_use, 'b p q d -> b d p q') 
                 num_x, num_y = feat_to_use.shape[-2:]
                 assert self.num_patches == num_x * num_y, "Number of patches mismatch"
                 pred_tracks = metadata['pred_tracks']
                 pred_tracks = pred_tracks.view(bs * num_frames, -1,1,2)
                 spatial_pos_embed = self.spatial_pos_embed.repeat(bs * num_frames, 1, 1, 1)
+                # here they sample per frame in the batch,  with D-channel feature maps over the P x Q patch grid
                 sampled_feat = F.grid_sample(
                     feat_to_use,
                     pred_tracks,
@@ -449,22 +563,41 @@ class Pointformer(nn.Module):
                 #Removing the extra added dim
                 sampled_feat = sampled_feat.squeeze(-2)
                 sampled_feat = rearrange(sampled_feat, '(b t) p d -> b t p d', t=num_frames)
-
             else:
                 sampled_feat = rearrange(feat_to_use, 'b t p q d -> b t (p q) d')
                 self.point_grid_size = int(sampled_feat.shape[2] ** 0.5)
+                
+            if self.cfg.POINT_INFO.ENABLE and self.cfg.MODEL.USE_DEPTH:
+                sampled_depth_feat = sample_depth_at_tracks_patch_version(
+                    depth_maps, 
+                    metadata['pred_tracks'],
+                    feat_extract_mode=self.cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE,
+                    dino_patch_size=self.patch_size,
+                    device=x.device,
+                ) # [BS, T, N, 1]
+                sampled_depth_feat = self.depth_embedder(sampled_depth_feat) # [BS, T, N, D]
+            else:
+                sampled_depth_feat = None 
         else:
             sampled_feat = 0
+            sampled_depth_feat = 0             
 
         if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
             hod_motion_feat = self.hod_motion_module(metadata['hod_feat'].float())
-            sampled_feat = sampled_feat + hod_motion_feat
+            # sampled_feat = sampled_feat + hod_motion_feat
 
         if self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE:
             cross_motion_feat = self.cross_motion_module(
                 metadata['pred_tracks'], metadata['pred_visibility'])
-            sampled_feat = sampled_feat + cross_motion_feat
+            # sampled_feat = sampled_feat + cross_motion_feat
 
+        sampled_feat = self.fusion_module(
+            semantic_feat=sampled_feat,
+            depth_feat=sampled_depth_feat if self.cfg.MODEL.USE_DEPTH else None,
+            hod_motion_feat=hod_motion_feat if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE else None,
+            cross_motion_feat=cross_motion_feat if self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE else None,
+        )
+        
         cls_x, patch_x = self.pt_forward(sampled_feat, metadata)
         # x = self.forward_features(x, metadata) # [BS, d]
         x = self.head_drop(cls_x)
@@ -565,7 +698,7 @@ def create_normalized_grid(image_size=224, grid_size=16):
         grid_size (int): Size of the grid (e.g., 16 for 16x16 grid)
     Returns:
         grid_points: Tensor of shape [grid_size*grid_size, 2] containing normalized x,y coordinates
-    """
+    """ 
     # Create linear spaces for x and y coordinates
     grid_step = image_size // grid_size
     points = torch.arange(grid_step // 2, image_size, grid_step)
@@ -575,10 +708,8 @@ def create_normalized_grid(image_size=224, grid_size=16):
 
     # Reshape to [N, 2] where N = grid_size * grid_size
     grid_points = torch.stack([x, y], dim=-1).reshape(-1, 2)
-
     # Normalize to [-1, 1]
     grid_points = 2 * (grid_points / (image_size - 1)) - 1
-
     return grid_points
 
 
@@ -607,7 +738,8 @@ def sample_grid_points_with_indices(cfg, grid_points, max_indices):
             hod_feat = torch.tensor(get_orientation_hist(
                                         sampled_points_for_hod[i].cpu().numpy(),
                                         cfg.POINT_INFO.HOD.NUM_BINS,
-                                        preserve_temporal=True))
+                                        preserve_temporal=True,
+                                        orientation_hist_type=cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE))
             hod_feats.append(hod_feat.unsqueeze(0))
         hod_feats = torch.cat(hod_feats, dim=0).to(grid_points.device)
         new_metadata['hod_feat'] = hod_feats
