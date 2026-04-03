@@ -352,7 +352,7 @@ def depth_aware_histogram_of_oriented_displacements(points, num_bins, delta=1, p
 
 # =============================================      Option B  (delta=1, preserve_temporal=True in default)    ===================================================
 
-def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=True):
+def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=True, z_scale=1.0):
     """Compute spherical histogram of oriented displacements for 3D trajectory points
 
     Args:
@@ -369,6 +369,11 @@ def spherical_histogram_of_oriented_displacements(points, num_bins, delta=1, pre
         1. preserve_temporal == False: Histogram of oriented displacements (N, num_bins*num_bins)
         2. preserve_temporal == True: Histogram of oriented displacements with temporal dim (N, T, num_bins*num_bins)
     """
+
+    # scale depth axis before computing displacement, if z_scale=1.0 means nothing changed
+    points = points.copy()
+    points[..., 2] *= z_scale
+
     disp_xyz = disp_wth_delta(points[:, :, [0, 1, 2]], delta)
     dx = disp_xyz[:, :, 0]
     dy = disp_xyz[:, :, 1]
@@ -511,10 +516,14 @@ def spherical_hod_optionC(vectors, num_bins, T_ori, start_t):
 
     return hist # [N, T, num_bins*num_bins]
 
-def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=True):
+def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=1, preserve_temporal=True, z_scale=1.0):
     '''
     Option C method introduces the acceleration factor based on Option B method
     '''
+    # scale depth axis before computing displacement, if z_scale=1.0 means nothing changed
+    points = points.copy()
+    points[..., 2] *= z_scale
+
     T = points.shape[1]
     
     # velocity sequence
@@ -542,7 +551,7 @@ def spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta=
 
 
 
-def get_orientation_hist(points, num_bins, delta=1, preserve_temporal=False, orientation_hist_type='2d'):
+def get_orientation_hist(points, num_bins, delta=1, preserve_temporal=False, orientation_hist_type='2d', z_scale=1.0):
     """Get histogram of oriented displacements for the points
 
     Args:
@@ -559,9 +568,9 @@ def get_orientation_hist(points, num_bins, delta=1, preserve_temporal=False, ori
     elif orientation_hist_type == '3d_interplane':
         return depth_aware_histogram_of_oriented_displacements(points, num_bins, delta, preserve_temporal)
     elif orientation_hist_type == '3d_spherical':
-        return spherical_histogram_of_oriented_displacements(points, num_bins, delta, preserve_temporal)
+        return spherical_histogram_of_oriented_displacements(points, num_bins, delta, preserve_temporal, z_scale)
     elif orientation_hist_type == '3d_spatio_temporal':
-        return spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta, preserve_temporal)
+        return spatio_temporal_histogram_of_oriented_displacements(points, num_bins, delta, preserve_temporal, z_scale)
     else:
         raise ValueError(f"Invalid orientation_hist_type: {orientation_hist_type}")
 
