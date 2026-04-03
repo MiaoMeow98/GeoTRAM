@@ -397,13 +397,14 @@ class BaseDataset(torch.utils.data.Dataset):
                 pt_for_hod = np.concatenate([pt_for_hod, depth_for_hod], axis=2)  # [N, T, 3]
             print("pt_for_hod shape after:", pt_for_hod.shape)
             
-        
+            z_scale = 1.0 # could be a scale factor for depth motion; although depth is normalized per video, the resulting dz may still have a different magnitude compared to dx,dy in HoD computation
             hod_feat = torch.tensor(
                 get_orientation_hist(
                     pt_for_hod,
                     self.cfg.POINT_INFO.HOD.NUM_BINS,
                     preserve_temporal=preserve_temporal,
-                    orientation_hist_type=self.cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE
+                    orientation_hist_type=self.cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE,
+                    z_scale=z_scale
                 )
             )
             if self.cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
