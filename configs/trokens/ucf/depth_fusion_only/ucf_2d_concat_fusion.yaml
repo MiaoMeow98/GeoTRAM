@@ -88,11 +88,11 @@ MODEL:
     IS_METRICS: False # Use metric depth variant
   FUSION:
     TYPE: concat  # 'concat', 'add'
-    OUTPUT_DIM: None # if none, determined by fusion type
+    OUTPUT_DIM: None # project back to embed_dim after concat to avoid memory explosion
 TEST:
   ENABLE: True
   DATASET: UCF101
-  BATCH_SIZE: 64
+  BATCH_SIZE: 32
 DATA_LOADER:
   NUM_WORKERS: 4
   PIN_MEMORY: True

@@ -22,7 +22,7 @@ def sample_depth_at_tracks_patch_version(depth_maps, pred_tracks, feat_extract_m
     
     px_offsets = torch.linspace(
         -(P - 1) / 2, (P - 1) / 2, P,
-        P, device=depth_maps.device, dtype=depth_maps.dtype
+        device=depth_maps.device, dtype=depth_maps.dtype
     )
     ox = px_offsets * (2.0 / (W - 1))
     oy = px_offsets * (2.0 / (H - 1))

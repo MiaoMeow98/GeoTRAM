@@ -159,7 +159,6 @@ class DepthWrapper:
             actual_fps (int): The actual target FPS used for inference
         """
         frames_arr = np.asarray(frames)
-        logger.debug(f"Generating depth maps for {frames_arr.shape[0]} frames with shape {frames_arr.shape}")
         with torch.no_grad():
             disparity_map, actual_fps = self.video_depth_anything.infer_video_depth(
                 frames,
@@ -170,7 +169,6 @@ class DepthWrapper:
             )
 
         depth_map = self._disparity_to_depth(disparity_map, normalize_depth=disparity_to_depth) if disparity_to_depth else disparity_map
-        logger.debug(f"Depth extraction completed. Output shape: {depth_map.shape}, FPS used: {actual_fps}")
         return depth_map, actual_fps
 
     def generate_depth_map_batch(self, x, disparity_to_depth=False):

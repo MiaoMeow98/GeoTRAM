@@ -108,7 +108,7 @@ class Pointformer(nn.Module):
             use_depth = cfg.MODEL.USE_DEPTH,
             depth_emb_dim= cfg.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM,
             use_hod_motion_module= cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE,
-            hod_motion_feat_dim= feat_dim,
+            hod_motion_feat_dim= self.embed_dim,
             use_cross_motion_module= cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE,
             cross_motion_feat_dim= self.embed_dim,
             output_dim= cfg.MODEL.FUSION.OUTPUT_DIM
@@ -116,7 +116,7 @@ class Pointformer(nn.Module):
                 
         # CLS token
         if cfg.MODEL.USE_CLS_TOKEN:
-            self.cls_token = nn.Parameter(torch.zeros(1, 1, self.embed_dim))
+            self.cls_token = nn.Parameter(torch.zeros(1, 1, self.fusion_module.output_dim))
             trunc_normal_(self.cls_token, std=.02)
         else:
             self.cls_token = nn.Identity()
@@ -166,7 +166,7 @@ class Pointformer(nn.Module):
                 print("Using ReLU activation in MLP")
                 act = nn.ReLU()
             self.pre_logits = nn.Sequential(OrderedDict([
-                ('fc', nn.Linear(self.embed_dim, hidden_dim)),
+                ('fc', nn.Linear(self.fusion_module.output_dim, hidden_dim)),
                 ('act', act),
             ]))
         else:

@@ -7,6 +7,7 @@ import random
 import pickle
 import numpy as np
 import torch
+import torch.nn.functional as F
 from pathlib import Path
 from torchvision import transforms
 from einops import rearrange
@@ -361,7 +362,16 @@ class BaseDataset(torch.utils.data.Dataset):
             depth_features_to_use = depth_features[index_select]  # (T, N, 1)
             metadata['depth_features'] = depth_features_to_use
         if has_depth_maps:
-            metadata['depth_maps'] = depth_maps[index_select].float()
+            dm = depth_maps[index_select].float()  # [T, H, W]
+            target_h, target_w = video.shape[-2], video.shape[-1]
+            if dm.shape[-2] != target_h or dm.shape[-1] != target_w:
+                dm = F.interpolate(
+                    dm.unsqueeze(1),  # [T, 1, H, W]
+                    size=(target_h, target_w),
+                    mode='bilinear',
+                    align_corners=True,
+                ).squeeze(1)  # [T, target_h, target_w]
+            metadata['depth_maps'] = dm
 
         if self.cfg.POINT_INFO.HOD.GET_FEAT:
             if (self.cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID or
