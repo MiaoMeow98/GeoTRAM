@@ -542,10 +542,11 @@ def train_few_shot(cfg, args, wandb_run=None):
     train_loader = loader.construct_loader(cfg, "train")
     # MOLO uses test set for validation
     val_loader = loader.construct_loader(cfg, "test", less_iters=True)
-    if du.is_master_proc():
+    if  cfg.LOG_MODEL_INFO and du.is_master_proc():
         model_info = misc.log_model_info(model, cfg, train_loader)
         # log in wandb as a summary
-        wandb_run.summary.update(model_info)
+        if wandb_run is not None:
+            wandb_run.summary.update(model_info)
 
     # Create meters.
 

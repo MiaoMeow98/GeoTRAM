@@ -9,6 +9,7 @@ from einops import rearrange, repeat
 from sympy import divisors
 import numpy as np
 from torch.nn.init import trunc_normal_
+import pickle
 
 from trokens.models.attention import TrajectoryAttentionBlock
 from trokens.models.branches.motion_blocks import (
@@ -258,8 +259,9 @@ class Pointformer(nn.Module):
             print("Initializing depth wrapper")
             self.depth_wrapper = DepthWrapper(cfg.MODEL.DEPTH)
             self.depth_feat_dict = dict()
-            self.depth_wrapper.video_depth_anything.eval()
-            self.depth_wrapper.video_depth_anything = self.depth_wrapper.video_depth_anything.to(device)
+            if not cfg.MODEL.USE_DINO_DEPTH:
+                self.depth_wrapper.video_depth_anything.eval()
+                self.depth_wrapper.video_depth_anything = self.depth_wrapper.video_depth_anything.to(device)
         else:
             self.depth_wrapper = None
 
@@ -396,6 +398,10 @@ class Pointformer(nn.Module):
         pt_mask = rearrange(pt_mask, 'b n t -> b (n t)')
         if self.cfg.MODEL.USE_CLS_TOKEN:
             cls_tokens = self.cls_token.expand(bs, -1, -1) # [BS, 1, dim]
+            #debug --------------------------
+            
+            print("sampled_feat shape before pt_forward:", x.shape)
+            print("cls_tokens shape:", cls_tokens.shape if hasattr(self, 'cls_tokens') else "N/A")
             x = torch.cat((cls_tokens, x), dim=1) # [BS, N, dim]
             cls_token_mask = torch.ones(bs, 1).bool().to(x.device)
             pt_mask = torch.cat((cls_token_mask, pt_mask), dim=1) # [BS, N, dim]
@@ -497,6 +503,7 @@ class Pointformer(nn.Module):
             
             depth_maps = None
             if self.cfg.MODEL.USE_DEPTH:
+                print("entering the depth map generation section")
                 if skip_depth_extractor:
                     batch_size, num_frames, _, height, width = x.shape
                     depth_maps = torch.randn(
@@ -508,22 +515,38 @@ class Pointformer(nn.Module):
                     )
                 elif 'depth_maps' in metadata and self.use_precomputed_depth:
                     depth_maps = metadata['depth_maps'].to(x.device).float()
-                elif self.depth_wrapper is not None:
+                elif self.depth_wrapper is not None and not self.cfg.MODEL.USE_DINO_DEPTH:
                     depth_maps, _ = self.depth_wrapper.generate_depth_map_batch(x, disparity_to_depth=True)
                     # this handles batch, but is serial in nature
                     #generate_depth_map_batch_adapted is true batched processing, BUT
                     # it can OOM if the bs is too big so should start with the
                     # generate_depth_map_batch version 
-                elif self.cfg.USE_DINO_DEPTH:
+                elif self.cfg.MODEL.USE_DINO_DEPTH:
+                    print("yay! Using dino depth!")
+                    #--------------- DINO ---------------------#
                     batch_size, num_frames, C, H, W = x.shape
-                    x = x.view(-1, C, H, W)
-                    cls_token = self.feat_dict['dino'][:, 0].unsqueeze(1)
+                    x_flat = x.view(-1, C, H, W)
+
+                    cls_token = self.feat_dict['dino'][:, 0].unsqueeze(1)  # [B*T, 1, 768]
                     hidden_states_for_dpt = self.dino.get_intermediate_layers(
-                        x,
-                        n=[2, 5, 8, 11],   # explicit layer indices
+                        x_flat,
+                        n=[2, 5, 8, 11],
                         return_class_token=False,
                     )
-                    depth_maps = self.depth_wrapper.get_dino_depth(feat_to_use, hidden_states_for_dpt, cls_token)
+
+                    depth_maps = self.depth_wrapper.get_dino_depth(
+                        hidden_states_for_dpt,
+                        cls_token,
+                        target_size=(H, W)      # original frame size
+                    )
+
+                    # Reshape to [B, T, H, W]
+                    depth_maps = depth_maps.reshape(batch_size, num_frames, H, W)
+                    print("Saving DEpth maops for the first batch for visualization")
+                    # with open(os.path.join(save_dir, "depth_maps.pkl"), "wb") as f:
+                    #     pickle.dump(depth_maps.cpu(), f)
+
+                    # print("Saved depth_maps to", os.path.join(save_dir, "depth_maps.pkl"))
                 else:
                     raise ValueError(
                         "USE_DEPTH=True requires depth_maps in metadata or depth_wrapper to be provided."

@@ -116,6 +116,7 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
     if args.debug_mode:
         time_start = time.time()
     if args.use_grid:
+        print("Using Grid")
         pred_tracks, pred_visibility = cotracker(
             video, grid_size=args.cotracker_grid_size,
             queries=None, backward_tracking=False)
@@ -146,7 +147,8 @@ def extract_points(args, cotracker, feat_extractor, video_path, ds_dump_path,
     os.makedirs(os.path.dirname(feat_dump_path), exist_ok=True)
     pickle.dump(dump_dict, open(feat_dump_path, "wb"))
     torch.cuda.empty_cache()
-
+    save_video(video, os.path.join(ds_dump_path, 'vid', '{}.gif'.format(vid_name)))
+    
     if args.debug_mode or args.make_vis:
         frames = vis_trail(video, pred_tracks, pred_visibility,
                            cluster_ids=cluster_ids_all_frames)

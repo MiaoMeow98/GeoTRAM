@@ -197,8 +197,45 @@ _C.MODEL.USE_EXTRA_ENCODER = False
 _C.MODEL.EXTRA_ENCODER_DEPTH = 1
 _C.MODEL.RESNET_REDUCE_DIM = False
 
+# ---------------------------------------------------------------------------- #
+# Depth anything options
+# ---------------------------------------------------------------------------- #
+_C.MODEL.USE_DEPTH = False
+_C.MODEL.USE_PRECOMPUTED_DEPTH = False
+_C.MODEL.USE_DINO_DEPTH= True
 
+# Depth module configuration
+_C.MODEL.DEPTH = CfgNode()
 
+# Encoder backbone for depth estimation: vitl, vitb, vits
+_C.MODEL.DEPTH.ENCODER = "vitl"
+
+# Input resolution for depth inference
+_C.MODEL.DEPTH.INPUT_SIZE = 518
+
+# Maximum resolution threshold for depth model
+_C.MODEL.DEPTH.MAX_RES = 1280
+
+# Use FP32 precision 
+_C.MODEL.DEPTH.FP32 = False
+
+# False = relative depth (0-1 normalized), True = metric depth
+_C.MODEL.DEPTH.IS_METRICS = False
+
+# Focal length in x and y directions for depth estimation
+_C.MODEL.DEPTH.FOCAL_LENGTH_X = 470.4
+_C.MODEL.DEPTH.FOCAL_LENGTH_Y = 470.4
+
+# Checkpoint path for depth model
+_C.MODEL.DEPTH.CHECKPOINT_PATH = None
+_C.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
+
+# ---------------------------------------------------------------------------- #
+# Depth feature embedding 
+# ---------------------------------------------------------------------------- #
+_C.MODEL.DEPTH_EMBEDDER = CfgNode()
+_C.MODEL.DEPTH_EMBEDDER.INPUT_DEPTH_MAP_DIM = 256 # _C.MF.PATCH_SIZE ** 2
+_C.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM = 32
 
 # ---------------------------------------------------------------------------- #
 # MF options
@@ -285,8 +322,12 @@ _C.MF.POINT_SAMPLING = "None"
 _C.MF.POINTS_TO_SAMPLE = 256
 _C.MF.RANDOM_POINTS = False
 
-
-
+# -----------------------------------------------------------------------------
+# Fusion options
+# -----------------------------------------------------------------------------
+_C.MODEL.FUSION = CfgNode()
+_C.MODEL.FUSION.TYPE = "add"  # 'concat', 'add'
+_C.MODEL.FUSION.OUTPUT_DIM = None # if none, determined by fusion type  
 
 # -----------------------------------------------------------------------------
 # Data options

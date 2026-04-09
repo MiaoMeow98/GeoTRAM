@@ -3,7 +3,7 @@ DEBUG: True
 NUM_GPUS: 1
 FEW_SHOT:
   N_WAY: 5
-  K_SHOT: 1  
+  K_SHOT: 1
   TRAIN_QUERY_PER_CLASS: 6
   TEST_QUERY_PER_CLASS: 1
   TRAIN_EPISODES: 100
@@ -18,10 +18,13 @@ POINT_INFO:
   SAMPLING_TYPE: random
   NUM_POINTS_TO_SAMPLE: 256
   GRID_SIZE: 16
+  POINT_DIM : 3 # 2 for 2d, 3 for 3d
+  HOD_ORIENTATION_HIST_TYPE:  '3d_interplane' # '2d' or for 3d : '3d_interplane', '3d_spherical', '3d_spatio_temporal'
+  
 TRAIN:
   ENABLE: True
   DATASET: UCF101
-  BATCH_SIZE: 32
+  BATCH_SIZE: 2
   EVAL_PERIOD: 5
   CHECKPOINT_PERIOD: 1
   AUTO_RESUME: True
@@ -71,7 +74,16 @@ MODEL:
   MODEL_NAME: Pointformer
   LOSS_FUNC: label_smoothing_cross_entropy
   VIT_TYPE: None
-  RESNET_TYPE: None
+  RESNET_TYPE:
+    None
+  USE_DEPTH: False # Set to True to enable depth-feature fusion
+  DEPTH:
+    # VideoDepthAnything model configuration
+    ENCODER: "vitl" # "vits", "vitb", "vitl"
+    INPUT_SIZE: 518 # Input resolution 
+    MAX_RES: 1280 # Maximum resolution
+    FP32: False  # Use FP32 precision (default: FP16 for memory efficiency)
+    IS_METRICS: False # Use metric depth variant
 TEST:
   ENABLE: True
   DATASET: UCF101
@@ -79,8 +91,3 @@ TEST:
 DATA_LOADER:
   NUM_WORKERS: 4
   PIN_MEMORY: True
-
-
-
-
-

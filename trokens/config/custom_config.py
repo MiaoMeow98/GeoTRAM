@@ -38,6 +38,8 @@ def add_custom_config(cfg):
     cfg.POINT_INFO.NAME = ''
     cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE = 256
     cfg.POINT_INFO.SAMPLING_TYPE = 'random'
+    cfg.POINT_INFO.POINT_DIM = 2
+    cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE = '2d'
     cfg.POINT_INFO.PT_FIX_SAMPLING_TRAIN = False
     cfg.POINT_INFO.PT_FIX_SAMPLING_TEST = False
     cfg.POINT_INFO.USE_PT_QUERY_MASK = False
@@ -58,37 +60,23 @@ def add_custom_config(cfg):
     cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE = False
     cfg.MODEL.APPEARANCE_MODULE_DISABLE = False
 
-    # depth head config
-    cfg.MODEL.DEPTH_HEAD = CfgNode()
-    cfg.MODEL.DEPTH_HEAD.ENABLE = False
-    cfg.MODEL.DEPTH_HEAD.ENCODER = 'vitb'   # vits / vitb / vitl — matches --depth_model
-    cfg.MODEL.DEPTH_HEAD.FEATURES = 256      # internal DPT channels
-    cfg.MODEL.DEPTH_HEAD.FREEZE = True       # freeze depth head weights
-    cfg.MODEL.DEPTH_HEAD.PRETRAINED_PATH = '/home/s3644863/trokens-depth/checkpoints/dpt_depth_head.pth'  # TO be updated
-
-    # depth embedder config
-    cfg.MODEL.DEPTH_EMBEDDER = CfgNode()
-    cfg.MODEL.DEPTH_EMBEDDER.INPUT_DEPTH_MAP_DIM = 256  # P*P where P=16
-    cfg.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM = 32
-
-    # depth wrapper config
+    # depth config
     cfg.MODEL.DEPTH = CfgNode()
-    cfg.MODEL.DEPTH.ENCODER = 'vitl'
+    cfg.MODEL.DEPTH.MODEL = "dpt"
+    cfg.MODEL.DEPTH.USE_DINO_DEPTH= True
+    cfg.MODEL.DEPTH.ENCODER = "vitl"
     cfg.MODEL.DEPTH.INPUT_SIZE = 518
     cfg.MODEL.DEPTH.MAX_RES = 1280
     cfg.MODEL.DEPTH.FP32 = False
     cfg.MODEL.DEPTH.IS_METRICS = False
+    cfg.MODEL.DEPTH.FOCAL_LENGTH_X = None
+    cfg.MODEL.DEPTH.FOCAL_LENGTH_Y = None
+    cfg.MODEL.DEPTH.CHECKPOINT_PATH = './vda_repo/checkpoints'
     cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
     cfg.MODEL.DEPTH.MAX_VIDEOS_PER_FORWARD = None
-
-    # fusion config
+    
     cfg.MODEL.FUSION = CfgNode()
-    cfg.MODEL.FUSION.TYPE = 'concat'  # or 'add'
-    cfg.MODEL.FUSION.OUTPUT_DIM = 768  # dino_dim
-
-    # depth config
-    cfg.MODEL.USE_DEPTH = False
-    cfg.MODEL.USE_PRECOMPUTED_DEPTH = False
-    cfg.USE_DINO_DEPTH = False
-
+    cfg.MODEL.FUSION.TYPE = 'add'
+    cfg.MODEL.FUSION.OUTPUT_DIM = None
+    
     return cfg

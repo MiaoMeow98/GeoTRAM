@@ -1,17 +1,36 @@
+# --- Environment & CUDA ---
 --extra-index-url https://download.pytorch.org/whl/cu128
+
+# --- Core ML & Vision (Merged & Updated for CUDA 12.8 compatibility) ---
 torch
 torchvision
 torchaudio
+xformers>=0.0.23
+einops>=0.4.1
+
+# --- Data & Math ---
+numpy>=1.24.0
 pandas
-einops
-iopath
-wandb
-simplejson
-decord
-matplotlib
-opencv-python
-imageio
 scikit-learn
-fvcore
-psutil
+easydict
+simplejson
+OpenEXR==3.3.1
+
+# --- Image & Video Processing ---
+opencv-python
+matplotlib
+pillow
+imageio==2.37.0
+imageio-ffmpeg==0.4.7
+decord
 video-reader-rs
+
+# --- Utilities & Logging ---
+wandb
+tqdm
+psutil
+fvcore
+iopath
+
+av
+easydict

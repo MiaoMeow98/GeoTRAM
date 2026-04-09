@@ -42,27 +42,30 @@ class DepthWrapper:
     }
 
     def __init__(self, config_dict):
-        self.encoder = config_dict.get("encoder", "vitl")
-        self.input_size = config_dict.get("input_size", 518)
-        self.max_res = config_dict.get("max_res", 1280)
-        self.max_res = config_dict.get("max_res", 1280)
-        self.fp32 = config_dict.get("fp32", False)
-        self.is_metrics = config_dict.get("is_metrics", False)
-        self.focal_length_x = config_dict.get("focal_length_x", 470.4)
-        self.focal_length_y = config_dict.get("focal_length_y", 470.4)
+        self.model_name = config_dict.get("model_name", "dpt")
         self.device = config_dict.get("device", "cuda" if torch.cuda.is_available() else "cpu")
-        self.checkpoint_path = config_dict.get("checkpoint_path", None)
-        self.feat_extract_mode = config_dict.get("feat_extract_mode", "nearest")
-        self.max_videos_per_forward = config_dict.get("max_videos_per_forward", None)
-        self._initialize_model()
-        
-        dpt_model = DPTForDepthEstimation.from_pretrained("facebook/dpt-dinov2-base-nyu") #For now this is hard coded. We have to make it configurable to work with different models. 
-        self.depth_neck = dpt_model.neck
-        self.depth_head = dpt_model.head
-        self.depth_neck.to(self.device)
-        self.depth_head.to(self.device)
-        self.depth_neck.eval()
-        self.depth_head.eval()
+        if self.model_name == "dpt":
+            dpt_model = DPTForDepthEstimation.from_pretrained("facebook/dpt-dinov2-base-nyu") #For now this is hard coded. We have to make it configurable to work with different models. 
+            self.depth_neck = dpt_model.neck
+            self.depth_head = dpt_model.head
+            self.depth_neck.to(self.device)
+            self.depth_head.to(self.device)
+            self.depth_neck.eval()
+            self.depth_head.eval()
+            
+        else:
+            self.encoder = config_dict.get("encoder", "vitl")
+            self.input_size = config_dict.get("input_size", 518)
+            self.max_res = config_dict.get("max_res", 1280)
+            self.max_res = config_dict.get("max_res", 1280)
+            self.fp32 = config_dict.get("fp32", False)
+            self.is_metrics = config_dict.get("is_metrics", False)
+            self.focal_length_x = config_dict.get("focal_length_x", 470.4)
+            self.focal_length_y = config_dict.get("focal_length_y", 470.4)
+            self.checkpoint_path = config_dict.get("checkpoint_path", None)
+            self.feat_extract_mode = config_dict.get("feat_extract_mode", "nearest")
+            self.max_videos_per_forward = config_dict.get("max_videos_per_forward", None)
+            self._initialize_model()
 
     def _initialize_model(self):
         """Initialize the VideoDepthAnything model."""
@@ -232,28 +235,44 @@ class DepthWrapper:
         depth_tensor = self._disparity_to_depth(disparity_tensor) if disparity_to_depth else disparity_tensor
         return depth_tensor, actual_fps
 
-    def get_dino_depth(self, feat_to_use, hidden_states_for_dpt, cls_token):
-        """ Get depth maps from DINO features using DPT neck and head
-        Args:
-            feat_to_use (torch.Tensor): DINO features of shape [BS, T, P, Q, D] """
-            
-        #Extract Depth_maps using hidden states from dino,
+    def get_dino_depth(self, hidden_states_for_dpt, cls_token, target_size=(224, 224)):
         expected_patch_tokens = (224 // 14) ** 2  # 256
+
         # Slice to patch tokens only
         hidden_states_for_dpt = [
             h[:, -expected_patch_tokens:, :] for h in hidden_states_for_dpt
         ]
-        
-        # Prepend CLS token back — DPT neck expects it at position 0
+
+        # Prepend CLS token — DPT neck expects it at position 0
         hidden_states_for_dpt = [
             torch.cat([cls_token, h], dim=1) for h in hidden_states_for_dpt
         ]
-        
-        patch_h = patch_w = 16
 
+        patch_h = patch_w = 16
         neck_out = self.depth_neck(hidden_states_for_dpt, patch_h, patch_w)
-        depth_maps = self.depth_head(neck_out)
-        
+        print(type(neck_out), len(neck_out))
+        print(neck_out[0].shape if isinstance(neck_out, list) else neck_out.shape)
+
+        batch = neck_out[0].shape[0]
+
+        depth_maps = []
+        chunk_size = 8
+        for i in range(0, batch, chunk_size):
+            # Slice each element in the list
+            chunk = [h[i:i+chunk_size] for h in neck_out]
+            depth_chunk = self.depth_head(chunk)
+            if isinstance(depth_chunk, list):
+                depth_chunk = depth_chunk[0]
+            depth_chunk = F.interpolate(
+                depth_chunk.unsqueeze(1),
+                size=target_size,
+                mode='bilinear',
+                align_corners=False
+            ).squeeze(1)
+            depth_maps.append(depth_chunk)
+
+        depth_maps = torch.cat(depth_maps, dim=0)  # [B*T, H, W]
+
         return depth_maps
 
     def sample_depth_at_tracks_patch_version(self, depth_maps, pred_tracks, feat_extract_mode = None, dino_patch_size = 16):
