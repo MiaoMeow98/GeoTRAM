@@ -542,19 +542,15 @@ def train_few_shot(cfg, args, wandb_run=None):
     train_loader = loader.construct_loader(cfg, "train")
     # MOLO uses test set for validation
     val_loader = loader.construct_loader(cfg, "test", less_iters=True)
-    if  cfg.LOG_MODEL_INFO and du.is_master_proc():
+    if du.is_master_proc():
         model_info = misc.log_model_info(model, cfg, train_loader)
         # log in wandb as a summary
         if wandb_run is not None:
             wandb_run.summary.update(model_info)
 
     # Create meters.
-
-
     train_meter = TrainMeter(len(train_loader), cfg)
     val_meter = ValMeter(len(val_loader), cfg)
-
-
 
     # Perform the training loop.
     logger.info("Start epoch: %s", start_epoch + 1)
@@ -605,7 +601,6 @@ def train_few_shot(cfg, args, wandb_run=None):
         is_eval_epoch = misc.is_eval_epoch(
             cfg, cur_epoch, None if multigrid is None else multigrid.schedule
         )
-
 
         # Save a checkpoint.
         cfg_to_save = cfg.clone()

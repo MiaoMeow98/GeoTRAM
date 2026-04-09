@@ -80,7 +80,8 @@ MODEL:
   USE_PRECOMPUTED_DEPTH: True # Set to True to use precomputed depth features instead of on-the-fly depth estimation
   
   DEPTH:
-    # VideoDepthAnything model configuration
+    # choosing between DINO DPT head or VideoDepthAnything model configuration
+    MODEL : "video_depth_anything" # 'dpt' or 'video_depth_anything'
     ENCODER: "vitb" # "vits", "vitb", "vitl"
     INPUT_SIZE: 518 # Input resolution 
     MAX_RES: 1280 # Maximum resolution

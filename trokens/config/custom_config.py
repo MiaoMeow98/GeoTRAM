@@ -62,6 +62,7 @@ def add_custom_config(cfg):
 
     # depth config
     cfg.MODEL.DEPTH = CfgNode()
+    cfg.MODEL.DEPTH.MODEL = "video_depth_anything"
     cfg.MODEL.DEPTH.ENCODER = "vitl"
     cfg.MODEL.DEPTH.INPUT_SIZE = 518
     cfg.MODEL.DEPTH.MAX_RES = 1280

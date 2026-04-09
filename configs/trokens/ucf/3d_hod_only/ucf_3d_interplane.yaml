@@ -78,7 +78,8 @@ MODEL:
     None
   USE_DEPTH: False # Set to True to enable depth-feature fusion
   DEPTH:
-    # VideoDepthAnything model configuration
+    # choosing between DINO DPT head or VideoDepthAnything model configuration
+    MODEL : "video_depth_anything" # 'dpt' or 'video_depth_anything'
     ENCODER: "vitb" # "vits", "vitb", "vitl"
     INPUT_SIZE: 518 # Input resolution 
     MAX_RES: 1280 # Maximum resolution

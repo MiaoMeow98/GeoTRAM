@@ -206,6 +206,9 @@ _C.MODEL.USE_PRECOMPUTED_DEPTH = True
 # Depth module configuration
 _C.MODEL.DEPTH = CfgNode()
 
+# choose from "video_depth_anything", "dpt"
+_C.MODEL.DEPTH.MODEL = "video_depth_anything"
+
 # Encoder backbone for depth estimation: vitl, vitb, vits
 _C.MODEL.DEPTH.ENCODER = "vitl"
 
