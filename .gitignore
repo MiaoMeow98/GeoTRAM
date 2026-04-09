@@ -42,3 +42,4 @@ notebooks/vis_stuff/vis_to_save*/
 precompute_output
 datasets
 scripts/disparity_to_depth.sh
+results

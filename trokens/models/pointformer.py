@@ -587,7 +587,9 @@ class Pointformer(nn.Module):
         if self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE:
             if self.cfg.POINT_INFO.POINT_DIM == 2:
                 cross_motion_feat = self.cross_motion_module(
-                    metadata['pred_tracks'], metadata['pred_visibility'])
+                    metadata['pred_tracks'], 
+                    metadata['pred_visibility']
+                    )
             elif self.cfg.POINT_INFO.POINT_DIM == 3:
                 if self.cfg.MODEL.USE_DEPTH and not self.cfg.MODEL.USE_PRECOMPUTED_DEPTH:
                     depth_features = sample_depth_at_tracks(

@@ -1,20 +1,23 @@
 #!/bin/bash
-#SBATCH --job-name=trokens_test_ucf_3d_spherical
+#SBATCH --job-name=trokens_test_ucf_3d_interplane_add_fusion
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=64G
 #SBATCH --time=120:00:00
-#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_test_ucf_3d_spherical%j.out
+#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_test_ucf_3d_interplane_add_fusion%j.out
 #SBATCH --partition=main,students
 
 set -euo pipefail
+
+source /home/s3758869/miniconda3/etc/profile.d/conda.sh
+conda activate trokens
 
 nvidia-smi
 
 cd /home/s3758869/trokens-depth
 
 # config, dataset, exp
-export CONFIG_TO_USE=configs/trokens/ucf/3d_hod_only/ucf_3d_spherical.yaml
+export CONFIG_TO_USE=configs/trokens/ucf/3d_hod_depth_fusion/ucf_3d_interplane_add_fusion.yaml
 export DATASET=UCF-101
 export EXP_NAME=no_depth
 
@@ -30,8 +33,8 @@ export TORCH_HOME=../models
 export TROKENS_PT_DATA=/home/s3758869/trokens-depth/precompute_output/point_tracking
 export DATA_DIR=/home/s2913879/mml-project/video-fsar-data/ucf
 
-export TRAIN_OUTPUT_DIR=/home/s3758869/trokens-depth/results/configs/trokens/ucf/3d_hod_only/ucf_3d_spherical.yaml/no_depth
-export BEST_CHECKPOINT=$TRAIN_OUTPUT_DIR/checkpoints/checkpoint_best.pyth
+export TRAIN_OUTPUT_DIR=${TRAIN_OUTPUT_DIR:-/home/s3758869/trokens-depth/results/$CONFIG_TO_USE/$EXP_NAME}
+export BEST_CHECKPOINT=${BEST_CHECKPOINT:-$TRAIN_OUTPUT_DIR/checkpoints/checkpoint_best.pyth}
 
 if [[ ! -f $BEST_CHECKPOINT ]]; then
 	echo "Best checkpoint not found: $BEST_CHECKPOINT" >&2
