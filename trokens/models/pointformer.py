@@ -246,7 +246,7 @@ class Pointformer(nn.Module):
             layer = self.dino.norm
             self.hook = layer.register_forward_hook(self.hook_fn(self.feat_dict, 'dino'))
 
-            self.dino = self.dino.to(device)
+            self.dino = self.dino.to(device=device, dtype=torch.float32)
             # Set all DINO parameters to not require gradients
             for param in self.dino.parameters():
                 param.requires_grad = False
@@ -258,7 +258,12 @@ class Pointformer(nn.Module):
             print("Initializing depth wrapper")
             self.depth_wrapper = DepthWrapper(cfg.MODEL.DEPTH)
             self.depth_feat_dict = dict()
-            if cfg.MODEL.DEPTH.MODEL != "dpt":
+            if cfg.MODEL.DEPTH.MODEL == "dpt":
+                # Keep DPT head in full precision to avoid float/half mismatches
+                # when mixed-precision training casts the rest of the model.
+                self.depth_wrapper.depth_neck.float()
+                self.depth_wrapper.depth_head.float()
+            else:
                 self.depth_wrapper.video_depth_anything.eval()
                 self.depth_wrapper.video_depth_anything = self.depth_wrapper.video_depth_anything.to(device)
         else:
@@ -358,10 +363,7 @@ class Pointformer(nn.Module):
         """
         self.dino.eval()
         batch_size, num_frames, channel, height, width = x.shape
-        x = x.view(-1, channel, height, width)
-        dino_dtype = next(self.dino.parameters()).dtype
-        if x.dtype != dino_dtype:
-            x = x.to(dtype=dino_dtype)
+        x = x.view(-1, channel, height, width).float()
         if self.cfg.MODEL.TRAIN_BACKBONE:
             _ = self.dino(x)
         else:
