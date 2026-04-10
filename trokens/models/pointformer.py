@@ -359,6 +359,9 @@ class Pointformer(nn.Module):
         self.dino.eval()
         batch_size, num_frames, channel, height, width = x.shape
         x = x.view(-1, channel, height, width)
+        dino_dtype = next(self.dino.parameters()).dtype
+        if x.dtype != dino_dtype:
+            x = x.to(dtype=dino_dtype)
         if self.cfg.MODEL.TRAIN_BACKBONE:
             _ = self.dino(x)
         else:
