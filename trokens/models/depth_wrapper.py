@@ -41,8 +41,9 @@ class DepthWrapper:
     }
 
     def __init__(self, config_dict):
-        self.model_name = config_dict.get("model_name", "video_depth_anything")
+        self.model_name = config_dict.get("model", "video_depth_anything")
         self.device = config_dict.get("device", "cuda" if torch.cuda.is_available() else "cpu")
+        logger.info(f"Initializing DepthWrapper with model: {self.model_name} on device: {self.device}")
         if self.model_name == "dpt":
             dpt_model = DPTForDepthEstimation.from_pretrained(
                 "facebook/dpt-dinov2-base-nyu"
@@ -50,8 +51,7 @@ class DepthWrapper:
             self.depth_neck = dpt_model.neck
             self.depth_head = dpt_model.head
             self.depth_neck.to(self.device)
-            self.depth_head.to(self.device)
-            self.depth_neck.eval()
+            self.depth_head.to(self.device) 
             self.depth_head.eval()
         else:
             self.encoder = config_dict.get("encoder", "vitl")
