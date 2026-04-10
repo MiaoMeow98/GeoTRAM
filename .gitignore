@@ -43,3 +43,5 @@ precompute_output
 datasets
 scripts/disparity_to_depth.sh
 results
+tools/benchmark_fps.py
+tools/configs_to_benchmark.txt

@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=trokens_training_ucf_2d_concat_fusionsion
+#SBATCH --job-name=trokens_training_ucf_2d_concat_fusionsion_dino
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=32G
 #SBATCH --time=120:00:00
 #SBATCH --constraint="rtx-6000|a40|a100|l40|l40s|h200nvl|rtx6000pro"
-#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_training_ucf_2d_concat_fusion%j.out
+#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_training_ucf_2d_concat_fusion_dino%j.out
 #SBATCH --partition=main,students
 
 set -euo pipefail
@@ -13,12 +13,12 @@ set -euo pipefail
 source /home/s3758869/miniconda3/etc/profile.d/conda.sh
 conda activate trokens
 
-nvidia-smi
+# nvidia-smi
 
 cd /home/s3758869/trokens-depth
 
 # config, dataset, exp
-export CONFIG_TO_USE=configs/trokens/ucf/depth_fusion_only/ucf_2d_concat_fusion.yaml
+export CONFIG_TO_USE=configs/trokens/ucf/dino_dpt_head/ucf_2d_additive_fusion.yaml
 
 export DATASET=UCF-101
 export EXP_NAME=no_depth
@@ -38,7 +38,7 @@ export DATA_DIR=/home/s2913879/mml-project/video-fsar-data/ucf
 export OUTPUT_DIR=./results/$CONFIG_TO_USE/$EXP_NAME
 mkdir -p $OUTPUT_DIR
 
-export NUM_GPUS=1
+export NUM_GPUS=0
 export NUM_WORKERS=32
 export MASTER_PORT=$(shuf -i 10000-60000 -n 1) 
 export N_WAY=5

@@ -160,6 +160,7 @@ def get_input_for_flop_calc(cfg, loader, batch_size=1, device='cuda', skip_feat_
     input_to_use = {'video': video, 'metadata': new_metadata}
     if skip_feat_extractor:
         input_to_use['skip_feat_extractor'] = True
+        input_to_use['skip_depth_extractor'] = True
     return input_to_use
 
 
@@ -217,24 +218,35 @@ def log_model_info(model, cfg, loader):
     logger.info("Params: {:,}".format(total_params))
     logger.info("Trainable Params: {:,}".format(trainable_params))
     logger.info("Mem: {:,} MB".format(gpu_mem_usage()))
-    total_flops, time_taken = get_model_stats(model, cfg, "flop", loader)
-    logger.info(
-        "Flops: {:,} G, Time taken: {:0.2f}s".format(
-            total_flops, time_taken
+    try:
+        total_flops, time_taken = get_model_stats(model, cfg, "flop", loader)
+        logger.info(
+            "Flops: {:,} G, Time taken: {:0.2f}s".format(
+                total_flops, time_taken
+            )
         )
-    )
-    flop_skip_feat_extractor, time_taken_skip_feat_extractor = get_model_stats(
-        model, cfg, "flop", loader, skip_feat_extractor=True)
-    logger.info(
-        "Flops (skip feat extractor): {:,} G, Time taken: {:0.5f}s".format(
-            flop_skip_feat_extractor, time_taken_skip_feat_extractor
+    except RuntimeError as e:
+        logger.warning("FLOPs counting failed (JIT tracing incompatible with model ops): {}".format(e))
+        total_flops, time_taken = 0, 0
+    try:
+        flop_skip_feat_extractor, time_taken_skip_feat_extractor = get_model_stats(
+            model, cfg, "flop", loader, skip_feat_extractor=True)
+        logger.info(
+            "Flops (skip feat extractor): {:,} G, Time taken: {:0.5f}s".format(
+                flop_skip_feat_extractor, time_taken_skip_feat_extractor
         ))
+    except RuntimeError as e:
+        logger.warning("FLOPs counting (skip feat extractor) failed: {}".format(e))
+        flop_skip_feat_extractor, time_taken_skip_feat_extractor = 0, 0
 
-    logger.info(
-        "Activations: {:,} M".format(
-            get_model_stats(model, cfg, "activation", loader)[0]
+    try:
+        logger.info(
+            "Activations: {:,} M".format(
+                get_model_stats(model, cfg, "activation", loader)[0]
+            )
         )
-    )
+    except RuntimeError as e:
+        logger.warning("Activation counting failed: {}".format(e))
     logger.info("nvidia-smi")
     os.system("nvidia-smi")
     return_dict = {
