@@ -38,7 +38,7 @@ export DATA_DIR=/home/s2913879/mml-project/video-fsar-data/ucf
 export OUTPUT_DIR=./results/$CONFIG_TO_USE/$EXP_NAME
 mkdir -p $OUTPUT_DIR
 
-export NUM_GPUS=2
+export NUM_GPUS=1
 export NUM_WORKERS=32
 export MASTER_PORT=$(shuf -i 10000-60000 -n 1) 
 export N_WAY=5
