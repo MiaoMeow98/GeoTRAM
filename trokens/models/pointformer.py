@@ -363,18 +363,22 @@ class Pointformer(nn.Module):
         """
         self.dino.eval()
         batch_size, num_frames, channel, height, width = x.shape
-        x = x.view(-1, channel, height, width).float()
-        if self.cfg.MODEL.TRAIN_BACKBONE:
-            _ = self.dino(x)
-        else:
-            with torch.no_grad():
+        x = x.view(-1, channel, height, width)
+        dino_device = next(self.dino.parameters()).device
+        x = x.to(device=dino_device, dtype=torch.float32)
+        with torch.autocast('cuda', enabled=False):
+            if self.cfg.MODEL.TRAIN_BACKBONE:
                 _ = self.dino(x)
+            else:
+                with torch.no_grad():
+                    _ = self.dino(x)
         #using hooks to get the patch tokens
         feat = self.feat_dict['dino'][:, self.dino.num_register_tokens + 1 :]
         feat_size = feat.shape[-1]
         #dino patch side is fine
         feat = feat.view(batch_size, num_frames, self.dino_num_patch_side,
                          self.dino_num_patch_side, feat_size)
+        feat = feat.to(next(self.parameters()).device)
 
         return feat
 
@@ -484,6 +488,9 @@ class Pointformer(nn.Module):
         depth_maps = None
         depth_features = None
             
+        hod_motion_feat = None
+        cross_motion_feat = None
+
         if not self.cfg.MODEL.APPEARANCE_MODULE_DISABLE:
             if skip_feat_extractor:
                 embed_dim = self.embed_dim
@@ -522,13 +529,16 @@ class Pointformer(nn.Module):
                     # DPT model: use DINO intermediate layers to generate depth
                     batch_size, num_frames, C, H, W = x.shape
                     x_flat = x.view(-1, C, H, W)
+                    dino_device = next(self.dino.parameters()).device
+                    x_flat = x_flat.to(device=dino_device, dtype=torch.float32)
 
-                    cls_token = self.feat_dict['dino'][:, 0].unsqueeze(1)  # [B*T, 1, 768]
-                    hidden_states_for_dpt = self.dino.get_intermediate_layers(
-                        x_flat,
-                        n=[2, 5, 8, 11],
-                        return_class_token=False,
-                    )
+                    cls_token = self.feat_dict['dino'][:, 0].unsqueeze(1).to(dino_device)
+                    with torch.autocast('cuda', enabled=False):
+                        hidden_states_for_dpt = self.dino.get_intermediate_layers(
+                            x_flat,
+                            n=[2, 5, 8, 11],
+                            return_class_token=False,
+                        )
 
                     depth_maps = self.depth_wrapper.get_dino_depth(
                         hidden_states_for_dpt,
@@ -586,13 +596,15 @@ class Pointformer(nn.Module):
                     raise ValueError(
                         "USE_DEPTH=True requires depth_maps for appearance depth fusion."
                     )
+                depth_device = next(self.depth_embedder.parameters()).device
                 sampled_depth_feat = sample_depth_at_tracks_patch_version(
                     depth_maps,
                     metadata['pred_tracks'],
                     feat_extract_mode=self.cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE,
                     dino_patch_size=self.patch_size,
-                    device=x.device,
+                    device=depth_device,
                 )
+                sampled_depth_feat = sampled_depth_feat.to(depth_device)
                 sampled_depth_feat = self.depth_embedder(sampled_depth_feat) # [BS, T, N, D]
             else:
                 sampled_depth_feat = None 
@@ -640,6 +652,16 @@ class Pointformer(nn.Module):
                 cross_motion_feat = self.cross_motion_module(
                     point_coords, metadata['pred_visibility'])
             # sampled_feat = sampled_feat + cross_motion_feat
+
+        model_device = next(self.parameters()).device
+        if torch.is_tensor(sampled_feat):
+            sampled_feat = sampled_feat.to(model_device)
+        if torch.is_tensor(sampled_depth_feat):
+            sampled_depth_feat = sampled_depth_feat.to(model_device)
+        if torch.is_tensor(hod_motion_feat):
+            hod_motion_feat = hod_motion_feat.to(model_device)
+        if torch.is_tensor(cross_motion_feat):
+            cross_motion_feat = cross_motion_feat.to(model_device)
 
         sampled_feat = self.fusion_module(
             semantic_feat=sampled_feat,

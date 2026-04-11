@@ -246,9 +246,6 @@ class DepthWrapper:
 
         patch_h = patch_w = 16
         neck_out = self.depth_neck(hidden_states_for_dpt, patch_h, patch_w)
-        print(type(neck_out), len(neck_out))
-        print(neck_out[0].shape if isinstance(neck_out, list) else neck_out.shape)
-
         batch = neck_out[0].shape[0]
 
         depth_maps = []
