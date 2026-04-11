@@ -2,14 +2,13 @@ import gc
 import os
 from pathlib import Path
 
-import cv2
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange
 from torchvision.transforms import Compose
-
+from transformers import DPTForDepthEstimation
 import trokens.utils.logging as logging
 from vda_repo.video_depth_anything.video_depth import (
     VideoDepthAnything,
@@ -41,8 +40,8 @@ class DepthWrapper:
     }
 
     def __init__(self, config_dict):
-        self.model_name = config_dict.get("model", "video_depth_anything")
-        self.device = config_dict.get("device", "cuda" if torch.cuda.is_available() else "cpu")
+        self.model_name = config_dict.get("MODEL", "video_depth_anything")
+        self.device = config_dict.get("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
         logger.info(f"Initializing DepthWrapper with model: {self.model_name} on device: {self.device}")
         if self.model_name == "dpt":
             dpt_model = DPTForDepthEstimation.from_pretrained(
@@ -54,16 +53,16 @@ class DepthWrapper:
             self.depth_head.to(self.device) 
             self.depth_head.eval()
         else:
-            self.encoder = config_dict.get("encoder", "vitl")
-            self.input_size = config_dict.get("input_size", 518)
-            self.max_res = config_dict.get("max_res", 1280)
-            self.fp32 = config_dict.get("fp32", False)
-            self.is_metrics = config_dict.get("is_metrics", False)
-            self.focal_length_x = config_dict.get("focal_length_x", 470.4)
-            self.focal_length_y = config_dict.get("focal_length_y", 470.4)
-            self.checkpoint_path = config_dict.get("checkpoint_path", None)
-            self.feat_extract_mode = config_dict.get("feat_extract_mode", "nearest")
-            self.max_videos_per_forward = config_dict.get("max_videos_per_forward", None)
+            self.encoder = config_dict.get("ENCODER", "vitl")
+            self.input_size = config_dict.get("INPUT_SIZE", 518)
+            self.max_res = config_dict.get("MAX_RES", 1280)
+            self.fp32 = config_dict.get("FP32", False)
+            self.is_metrics = config_dict.get("IS_METRICS", False)
+            self.focal_length_x = config_dict.get("FOCAL_LENGTH_X", 470.4)
+            self.focal_length_y = config_dict.get("FOCAL_LENGTH_Y", 470.4)
+            self.checkpoint_path = config_dict.get("CHECKPOINT_PATH", None)
+            self.feat_extract_mode = config_dict.get("FEAT_EXTRACT_MODE", "nearest")
+            self.max_videos_per_forward = config_dict.get("MAX_VIDEOS_PER_FORWARD", None)
             self._initialize_model()
 
     def _initialize_model(self):
@@ -402,8 +401,8 @@ class DepthWrapper:
 class DepthEmbedder(torch.nn.Module):
     def __init__(self, config_dict, dino_dim=None, project_to_dino_dim=False):
         super().__init__()
-        self.input_depth_map_dim = config_dict.get("input_depth_map_dim", 16) # P*P
-        self.output_depth_embed_dim = config_dict.get("output_depth_embed_dim", 32) # depth_embed_dim
+        self.input_depth_map_dim = config_dict.get("INPUT_DEPTH_MAP_DIM", 16) # P*P
+        self.output_depth_embed_dim = config_dict.get("OUTPUT_DEPTH_EMBED_DIM", 32) # depth_embed_dim
         self.dino_dim = dino_dim 
         self.project_to_dino_dim = project_to_dino_dim
         self.depth_embed = nn.Sequential(

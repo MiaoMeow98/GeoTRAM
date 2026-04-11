@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=trokens_training_ucf_2d_concat_fusionsion_dino
+#SBATCH --job-name=trokens_training_ucf_2d_concat_fusion_dino
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=32G
 #SBATCH --time=120:00:00
-#SBATCH --constraint="rtx-6000|a40|a100|l40|l40s|h200nvl|rtx6000pro"
-#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_training_ucf_2d_concat_fusion_dino%j.out
+#SBATCH --constraint="a40|a100|l40|l40s|h200nvl|rtx6000pro"
+#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_training_ucf_2d_concat_fusion_dino_%j.out
 #SBATCH --partition=main,students
 
 set -euo pipefail
@@ -13,7 +13,7 @@ set -euo pipefail
 source /home/s3758869/miniconda3/etc/profile.d/conda.sh
 conda activate trokens
 
-# nvidia-smi
+nvidia-smi
 
 cd /home/s3758869/trokens-depth
 
