@@ -259,8 +259,6 @@ class Pointformer(nn.Module):
             self.depth_wrapper = DepthWrapper(cfg.MODEL.DEPTH)
             self.depth_feat_dict = dict()
             if cfg.MODEL.DEPTH.MODEL == "dpt":
-                # Keep DPT head in full precision to avoid float/half mismatches
-                # when mixed-precision training casts the rest of the model.
                 self.depth_wrapper.depth_neck.float()
                 self.depth_wrapper.depth_head.float()
             else:
@@ -297,7 +295,6 @@ class Pointformer(nn.Module):
                 out_feature_dim=self.embed_dim,
                 num_patches=self.num_patches,
             )
-            
 
     def hook_fn(self, feat_dict, layer_name):
         """Hook function to extract features of specific layers"""
@@ -612,6 +609,59 @@ class Pointformer(nn.Module):
             sampled_feat = 0
             sampled_depth_feat = 0             
 
+        # For on-the-fly depth with POINT_DIM=3: sample depth at tracks and recompute 3D HOD
+        if (self.cfg.POINT_INFO.POINT_DIM == 3
+            and self.cfg.MODEL.USE_DEPTH
+            and not self.use_precomputed_depth
+            and depth_maps is not None):
+            # Sample depth at tracked point locations: [BS, T, N, 1]
+            _batch_depth_feats = []
+            bs_dm = depth_maps.shape[0]
+            for b in range(bs_dm):
+                df = sample_depth_at_tracks(
+                    depth_maps[b],                  # [T, H, W]
+                    metadata['pred_tracks'][b],      # [T, N, 2]
+                    metadata['pred_visibility'][b],  # [T, N]
+                    device=x.device,
+                )
+                _batch_depth_feats.append(df)
+            depth_features = torch.stack(_batch_depth_feats, dim=0)  # [BS, T, N, 1]
+
+            # Normalize depth to [0, 1] per sample
+            for b in range(depth_features.shape[0]):
+                df_b = depth_features[b]
+                d_min, d_max = df_b.min(), df_b.max()
+                if d_max - d_min > 1e-6:
+                    depth_features[b] = (df_b - d_min) / (d_max - d_min)
+                else:
+                    depth_features[b] = torch.zeros_like(df_b)
+
+            metadata['depth_features'] = depth_features
+
+            # Recompute 3D HOD with actual depth (replaces dataset placeholder)
+            if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
+                preserve_temporal = (self.cfg.POINT_INFO.HOD.PRESERVE_TEMPORAL or
+                                     self.cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID)
+                pred_tracks_cpu = metadata['pred_tracks'].cpu().numpy()   # [BS, T, N, 2]
+                depth_cpu = depth_features.cpu().detach().numpy()         # [BS, T, N, 1]
+                depth_cpu = 2.0 * depth_cpu - 1.0  # remap [0,1] → [-1,1] to match xy range
+
+                hod_feats_batch = []
+                for b in range(pred_tracks_cpu.shape[0]):
+                    pts_2d = np.transpose(pred_tracks_cpu[b], (1, 0, 2))   # [N, T, 2]
+                    depth_z = np.transpose(depth_cpu[b], (1, 0, 2))        # [N, T, 1]
+                    pts_3d = np.concatenate([pts_2d, depth_z], axis=2)      # [N, T, 3]
+
+                    hod = get_orientation_hist(
+                        pts_3d,
+                        self.cfg.POINT_INFO.HOD.NUM_BINS,
+                        preserve_temporal=preserve_temporal,
+                        orientation_hist_type=self.cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE,
+                    )
+                    hod_feats_batch.append(torch.tensor(hod, dtype=torch.float32).unsqueeze(0))
+
+                metadata['hod_feat'] = torch.cat(hod_feats_batch, dim=0).to(x.device)
+
         if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
             hod_motion_feat = self.hod_motion_module(metadata['hod_feat'].float())
             # sampled_feat = sampled_feat + hod_motion_feat
@@ -623,24 +673,21 @@ class Pointformer(nn.Module):
                     metadata['pred_visibility']
                     )
             elif self.cfg.POINT_INFO.POINT_DIM == 3:
-                if self.cfg.MODEL.USE_DEPTH and not self.cfg.MODEL.USE_PRECOMPUTED_DEPTH:
-                    depth_features = sample_depth_at_tracks(
-                        depth_maps,
-                        metadata['pred_tracks'],
-                        metadata['pred_visibility'],
-                        device=x.device,
-                    )
-                else:
-                    depth_features = None
+                # Use depth_features already computed above (on-the-fly) or from metadata (precomputed)
+                if depth_features is None:
                     if "depth_features" in metadata and metadata["depth_features"] is not None:
                         depth_features = metadata["depth_features"].to(x.device).float()
                     elif "depth_maps" in metadata and metadata["depth_maps"] is not None:
-                        depth_features = sample_depth_at_tracks(
-                            metadata["depth_maps"].to(x.device).float(),
-                            metadata['pred_tracks'],
-                            metadata['pred_visibility'],
-                            device=x.device,
-                        )
+                        _batch_df = []
+                        for b in range(metadata["depth_maps"].shape[0]):
+                            df = sample_depth_at_tracks(
+                                metadata["depth_maps"][b].to(x.device).float(),
+                                metadata['pred_tracks'][b],
+                                metadata['pred_visibility'][b],
+                                device=x.device,
+                            )
+                            _batch_df.append(df)
+                        depth_features = torch.stack(_batch_df, dim=0)
                     else:
                         raise ValueError(
                             "POINT_DIM=3 requires depth_features in metadata or depth_maps in metadata "

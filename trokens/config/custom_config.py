@@ -74,6 +74,10 @@ def add_custom_config(cfg):
     cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
     cfg.MODEL.DEPTH.MAX_VIDEOS_PER_FORWARD = None
     
+    cfg.MODEL.DEPTH_EMBEDDER = CfgNode()
+    cfg.MODEL.DEPTH_EMBEDDER.INPUT_DEPTH_MAP_DIM = 256 # cfg.MF.PATCH_SIZE ** 2
+    cfg.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM = 768
+
     cfg.MODEL.FUSION = CfgNode()
     cfg.MODEL.FUSION.TYPE = 'add'
     cfg.MODEL.FUSION.OUTPUT_DIM = None

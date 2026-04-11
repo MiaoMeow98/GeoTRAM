@@ -398,8 +398,8 @@ class DepthWrapper:
 class DepthEmbedder(torch.nn.Module):
     def __init__(self, config_dict, dino_dim=None, project_to_dino_dim=False):
         super().__init__()
-        self.input_depth_map_dim = config_dict.get("INPUT_DEPTH_MAP_DIM", 16) # P*P
-        self.output_depth_embed_dim = config_dict.get("OUTPUT_DEPTH_EMBED_DIM", 32) # depth_embed_dim
+        self.input_depth_map_dim = config_dict.get("INPUT_DEPTH_MAP_DIM", 256) # P*P
+        self.output_depth_embed_dim = config_dict.get("OUTPUT_DEPTH_EMBED_DIM", 768) # depth_embed_dim
         self.dino_dim = dino_dim 
         self.project_to_dino_dim = project_to_dino_dim
         self.depth_embed = nn.Sequential(

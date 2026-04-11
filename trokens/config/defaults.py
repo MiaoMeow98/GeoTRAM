@@ -237,7 +237,7 @@ _C.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
 # ---------------------------------------------------------------------------- #
 _C.MODEL.DEPTH_EMBEDDER = CfgNode()
 _C.MODEL.DEPTH_EMBEDDER.INPUT_DEPTH_MAP_DIM = 256 # _C.MF.PATCH_SIZE ** 2
-_C.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM = 32
+_C.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM = 768
 
 # ---------------------------------------------------------------------------- #
 # MF options

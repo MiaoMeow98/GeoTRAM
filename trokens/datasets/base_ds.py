@@ -387,16 +387,35 @@ class BaseDataset(torch.utils.data.Dataset):
                 depth_for_hod = 2.0 * depth_for_hod - 1.0  # remap [0,1] → [-1,1] to match xy range
                 pt_for_hod = np.concatenate([pt_for_hod, depth_for_hod], axis=2)  # [N, T, 3]
             
-            z_scale = 1.0 # could be a scale factor for depth motion; although depth is normalized per video, the resulting dz may still have a different magnitude compared to dx,dy in HoD computation
-            hod_feat = torch.tensor(
-                get_orientation_hist(
-                    pt_for_hod,
-                    self.cfg.POINT_INFO.HOD.NUM_BINS,
-                    preserve_temporal=preserve_temporal,
-                    orientation_hist_type=self.cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE,
-                    z_scale=z_scale
+            if self.point_dim == 3 and not has_depth_features:
+                # Depth not available (on-the-fly depth mode)
+                N, T = pt_for_hod.shape[:2]
+                num_bins = self.cfg.POINT_INFO.HOD.NUM_BINS
+                hist_type = self.cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE
+                if hist_type == '3d_interplane':
+                    hod_dim = num_bins * 3
+                elif hist_type == '3d_spherical':
+                    hod_dim = num_bins * num_bins
+                elif hist_type == '3d_spatio_temporal':
+                    hod_dim = num_bins * num_bins * 2
+                else:
+                    hod_dim = num_bins
+                if preserve_temporal:
+                    hod_feat = torch.zeros(N, T, hod_dim)
+                else:
+                    hod_feat = torch.zeros(N, hod_dim)
+                metadata['hod_needs_depth_recompute'] = True
+            else:
+                z_scale = 1.0 # could be a scale factor for depth motion; although depth is normalized per video, the resulting dz may still have a different magnitude compared to dx,dy in HoD computation
+                hod_feat = torch.tensor(
+                    get_orientation_hist(
+                        pt_for_hod,
+                        self.cfg.POINT_INFO.HOD.NUM_BINS,
+                        preserve_temporal=preserve_temporal,
+                        orientation_hist_type=self.cfg.POINT_INFO.HOD_ORIENTATION_HIST_TYPE,
+                        z_scale=z_scale
+                    )
                 )
-            )
             if self.cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
                 hod_feat = compute_temporal_pyramid(
                     hod_feat, self.cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID_LEVELS)

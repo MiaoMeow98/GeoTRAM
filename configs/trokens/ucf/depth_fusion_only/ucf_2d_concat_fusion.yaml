@@ -87,6 +87,9 @@ MODEL:
     MAX_RES: 1280 # Maximum resolution
     FP32: False  # Use FP32 precision (default: FP16 for memory efficiency)
     IS_METRICS: False # Use metric depth variant
+  DEPTH_EMBEDDER:
+    INPUT_DEPTH_MAP_DIM: 256 # P*P
+    OUTPUT_DEPTH_EMBED_DIM: 768 # depth_embed_dim, for additive fusion we will project this embedding to dino_dim to match dimensions
   FUSION:
     TYPE: concat  # 'concat', 'add'
     OUTPUT_DIM: None # project back to embed_dim after concat to avoid memory explosion
