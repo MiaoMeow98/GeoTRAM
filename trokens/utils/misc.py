@@ -147,7 +147,8 @@ def get_input_for_flop_calc(cfg, loader, batch_size=1, device='cuda', skip_feat_
     video, _, _, metadata = loader.dataset.__getitem__((0,0,0))
 
     video = video.to(device).unsqueeze(0).repeat(batch_size,1,1,1,1)
-    keep_keys = ['pred_tracks', 'pred_visibility', 'pred_query_mask', 'hod_feat']
+    keep_keys = ['pred_tracks', 'pred_visibility', 'pred_query_mask', 'hod_feat',
+                 'depth_features', 'depth_maps']
     new_metadata = {}
     for key, value in metadata.items():
         if key in keep_keys:

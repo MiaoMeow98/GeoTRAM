@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=trokens_training_ucf_3d_interplane_add_fusion
+#SBATCH --job-name=trokens_training_ucf_3d_interplane_concat_fusion
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=32G
 #SBATCH --time=120:00:00
-#SBATCH --constraint="rtx-6000|a40|a100|l40|l40s|h200nvl|rtx6000pro"
-#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_training_ucf_3d_interplane_add_fusion%j.out
+#SBATCH --constraint="a40|a100|l40|l40s|h200nvl|rtx6000pro"
+#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_training_ucf_3d_interplane_concat_fusion_%j.out
 #SBATCH --partition=main,students
 
 set -euo pipefail
@@ -18,7 +18,7 @@ nvidia-smi
 cd /home/s3758869/trokens-depth
 
 # config, dataset, exp
-export CONFIG_TO_USE=configs/trokens/ucf/3d_hod_depth_fusion/ucf_3d_interplane_add_fusion.yaml
+export CONFIG_TO_USE=configs/trokens/ucf/3d_hod_depth_fusion/ucf_3d_interplane_concat_fusion.yaml
 
 export DATASET=UCF-101
 export EXP_NAME=no_depth
