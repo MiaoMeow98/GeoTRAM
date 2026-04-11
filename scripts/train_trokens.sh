@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=trokens_training_ucf_2d_concat_fusion_dino
+#SBATCH --job-name=trokens_training_ucf_2d_additive_fusion_dino
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=32G
 #SBATCH --time=120:00:00
 #SBATCH --constraint="a40|a100|l40|l40s|h200nvl|rtx6000pro"
-#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_training_ucf_2d_concat_fusion_dino_%j.out
+#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_training_ucf_2d_additive_fusion_dino_%j.out
 #SBATCH --partition=main,students
 
 set -euo pipefail
@@ -38,7 +38,7 @@ export DATA_DIR=/home/s2913879/mml-project/video-fsar-data/ucf
 export OUTPUT_DIR=./results/$CONFIG_TO_USE/$EXP_NAME
 mkdir -p $OUTPUT_DIR
 
-export NUM_GPUS=0
+export NUM_GPUS=2
 export NUM_WORKERS=32
 export MASTER_PORT=$(shuf -i 10000-60000 -n 1) 
 export N_WAY=5
