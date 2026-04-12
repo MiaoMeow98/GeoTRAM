@@ -24,7 +24,7 @@ POINT_INFO:
 TRAIN:
   ENABLE: True
   DATASET: HMDB51
-  BATCH_SIZE: 2
+  BATCH_SIZE: 4
   EVAL_PERIOD: 5
   CHECKPOINT_PERIOD: 1
   AUTO_RESUME: True
@@ -76,7 +76,8 @@ MODEL:
   VIT_TYPE: None
   RESNET_TYPE:
     None
-  USE_DEPTH: False # Set to True to enable depth-feature fusion
+  USE_DEPTH: True # Set to True to enable depth-feature fusion
+  USE_PRECOMPUTED_DEPTH: True # Set to True to use precomputed depth features instead of on-the-fly depth estimation
   DEPTH:
     # choosing between DINO DPT head or VideoDepthAnything model configuration
     MODEL : "video_depth_anything" # 'dpt' or 'video_depth_anything'

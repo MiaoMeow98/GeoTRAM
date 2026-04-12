@@ -560,6 +560,7 @@ def get_orientation_hist(points, num_bins, delta=1, preserve_temporal=False, ori
     Returns:
         final_hist: Histogram of oriented displacements (N, num_bins)
     """
+    print(f"Computing {orientation_hist_type} histogram of oriented displacements with num_bins={num_bins}, delta={delta}, preserve_temporal={preserve_temporal}, z_scale={z_scale}")
     if orientation_hist_type == '2d':
         return histogram_of_oriented_displacements(points, num_bins, delta, preserve_temporal)
     elif orientation_hist_type == '3d_interplane':
