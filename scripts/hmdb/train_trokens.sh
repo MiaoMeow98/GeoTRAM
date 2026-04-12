@@ -31,7 +31,7 @@ export https_proxy=http://proxy.utwente.nl:3128
 # Path to store PyTorch models and weights
 export TORCH_HOME=../models
 
-export TROKENS_PT_DATA=/home/s3644863/mml-data/cotracker3_bip_fr_32_depthfast/hmdb51
+export TROKENS_PT_DATA=/home/s3758869/trokens-depth/data_links/hmdb51
 export DATA_DIR=/home/s3644863/mml-data/HMDB51
 
 export OUTPUT_DIR=./results/$CONFIG_TO_USE/$EXP_NAME
