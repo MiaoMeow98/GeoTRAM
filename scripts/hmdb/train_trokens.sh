@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=trokens_training_ucf_3d_interplane_additive_fusion_dino
+#SBATCH --job-name=hmdb_trokens_train_hmdb51_baseline
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=32G
 #SBATCH --time=120:00:00
 #SBATCH --constraint="a40|a100|l40|l40s|h200nvl|rtx6000pro"
-#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_training_ucf_3d_interplane_additive_fusion_dino_%j.out
+#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/hmdb_trokens_train_hmdb51_baseline_%j.out
 #SBATCH --partition=main,students
 
 set -euo pipefail
@@ -18,10 +18,9 @@ nvidia-smi
 cd /home/s3758869/trokens-depth
 
 # config, dataset, exp
-export CONFIG_TO_USE=configs/trokens/ucf/dino_dpt_head/ucf_3d_interplane_additive_fusion.yaml
-
-export DATASET=UCF-101
-export EXP_NAME=no_depth
+export CONFIG_TO_USE=configs/trokens/hmdb51/baseline.yaml
+export DATASET=HMDB51
+export EXP_NAME=baseline
 
 # Configure HTTP proxy necessary for HPC internet connection
 export HTTP_PROXY=http://proxy.utwente.nl:3128
@@ -32,8 +31,9 @@ export https_proxy=http://proxy.utwente.nl:3128
 # Path to store PyTorch models and weights
 export TORCH_HOME=../models
 
-export TROKENS_PT_DATA=/home/s3758869/trokens-depth/precompute_output/point_tracking
-export DATA_DIR=/home/s2913879/mml-project/video-fsar-data/ucf
+
+export TROKENS_PT_DATA=XXXX
+export DATA_DIR=XXXXX
 
 export OUTPUT_DIR=./results/$CONFIG_TO_USE/$EXP_NAME
 mkdir -p $OUTPUT_DIR

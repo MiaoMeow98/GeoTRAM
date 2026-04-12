@@ -1,10 +1,10 @@
 #!/bin/bash
-#SBATCH --job-name=trokens_test_ucf_3d_interplane_add_fusion
+#SBATCH --job-name=ucf_trokens_test_ucf_3d_interplane_add_fusion
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=64G
 #SBATCH --time=120:00:00
-#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/trokens_test_ucf_3d_interplane_add_fusion%j.out
+#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/ucf_trokens_test_ucf_3d_interplane_add_fusion%j.out
 #SBATCH --partition=main,students
 
 set -euo pipefail

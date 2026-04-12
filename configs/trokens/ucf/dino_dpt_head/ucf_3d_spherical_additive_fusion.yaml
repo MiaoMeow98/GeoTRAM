@@ -19,12 +19,12 @@ POINT_INFO:
   NUM_POINTS_TO_SAMPLE: 256
   GRID_SIZE: 16
   POINT_DIM : 3 # 2 for 2d, 3 for 3d
-  HOD_ORIENTATION_HIST_TYPE:  '3d_interplane' # '2d' or for 3d : '3d_interplane', '3d_spherical', '3d_spatio_temporal'
+  HOD_ORIENTATION_HIST_TYPE:  '3d_spherical' # '2d' or for 3d : '3d_interplane', '3d_spherical', '3d_spatio_temporal'
   
 TRAIN:
   ENABLE: True
   DATASET: UCF101
-  BATCH_SIZE: 4
+  BATCH_SIZE: 1
   EVAL_PERIOD: 5
   CHECKPOINT_PERIOD: 1
   AUTO_RESUME: True
@@ -91,7 +91,7 @@ MODEL:
     INPUT_DEPTH_MAP_DIM: 256 # P*P
     OUTPUT_DEPTH_EMBED_DIM: 768 # depth_embed_dim, for additive fusion we will project this embedding to dino_dim to match dimensions
   FUSION:
-    TYPE: concat  # 'concat', 'add'
+    TYPE: add  # 'concat', 'add'
     OUTPUT_DIM: None # if none, determined by fusion type
 TEST:
   ENABLE: True
