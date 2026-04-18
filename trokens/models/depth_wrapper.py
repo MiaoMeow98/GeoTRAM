@@ -44,9 +44,18 @@ class DepthWrapper:
         self.device = config_dict.get("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
         logger.info(f"Initializing DepthWrapper with model: {self.model_name} on device: {self.device}")
         if self.model_name == "dpt":
+            checkpoint_path = config_dict.get("CHECKPOINT_PATH", None)
+            hf_model_id = config_dict.get("HF_MODEL_ID", "facebook/dpt-dinov2-base-nyu")
+            hf_local_files_only = config_dict.get("HF_LOCAL_FILES_ONLY", True)
+            pretrained_source = (
+                checkpoint_path
+                if checkpoint_path and os.path.exists(checkpoint_path)
+                else hf_model_id
+            )
             dpt_model = DPTForDepthEstimation.from_pretrained(
-                "facebook/dpt-dinov2-base-nyu"
-            ) #For now this is hard coded. We have to make it configurable to work with different models. 
+                pretrained_source,
+                local_files_only=hf_local_files_only,
+            )
             self.depth_neck = dpt_model.neck
             self.depth_head = dpt_model.head
             self.depth_neck.to(self.device)

@@ -186,7 +186,7 @@ _C.MODEL.HEAD_ACT = "softmax"
 _C.MODEL.LOAD_IN_PRETRAIN = ""
 
 _C.MODEL.FEAT_EXTRACTOR = 'dino'
-_C.MODEL.DINO_CONFIG = 'dinov2_vits14'
+_C.MODEL.DINO_CONFIG = 'dinov2_vitb14'
 
 _C.MODEL.EXTRACTOR_LAYER = ''
 _C.MODEL.TRAIN_BACKBONE = False
@@ -230,6 +230,8 @@ _C.MODEL.DEPTH.FOCAL_LENGTH_Y = 470.4
 
 # Checkpoint path for depth model
 _C.MODEL.DEPTH.CHECKPOINT_PATH = None
+_C.MODEL.DEPTH.HF_MODEL_ID = "facebook/dpt-dinov2-base-nyu"
+_C.MODEL.DEPTH.HF_LOCAL_FILES_ONLY = True
 _C.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
 
 # ---------------------------------------------------------------------------- #
