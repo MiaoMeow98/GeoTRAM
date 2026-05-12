@@ -374,13 +374,7 @@ class Pointformer(nn.Module):
                         n=[2, 5, 8, 11] if return_depth_layers else [11],
                         return_class_token=return_depth_layers,
                     )
-        # dino_outputs是如下这样的:
-        # [
-        #     (patch_tokens_layer2, cls_token_layer2),
-        #     (patch_tokens_layer5, cls_token_layer5),
-        #     (patch_tokens_layer8, cls_token_layer8),
-        #     (patch_tokens_layer11, cls_token_layer11),
-        # ]
+
         if return_depth_layers:
             hidden_states_for_dpt = [patch_tokens for patch_tokens, _ in dino_outputs]
             feat = hidden_states_for_dpt[-1]
