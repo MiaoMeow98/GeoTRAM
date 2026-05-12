@@ -261,6 +261,8 @@ class Pointformer(nn.Module):
             if cfg.MODEL.DEPTH.MODEL == "dpt":
                 self.depth_wrapper.depth_neck.float()
                 self.depth_wrapper.depth_head.float()
+                self.depth_wrapper.depth_neck.eval()
+                self.depth_wrapper.depth_head.eval()
             else:
                 self.depth_wrapper.video_depth_anything.eval()
                 self.depth_wrapper.video_depth_anything = self.depth_wrapper.video_depth_anything.to(device)
@@ -350,14 +352,9 @@ class Pointformer(nn.Module):
         all_divisors = divisors(self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE)
         return all_divisors[len(all_divisors) // 2]
 
-    def get_dino_features(self, x):
-        """ Get DINO features
-        Args:
-            x (torch.Tensor): Input features of shape [BS, T, C, H, W]
-
-        Returns:
-            torch.Tensor: DINO features of shape [BS, T, P, Q, D]
-        """
+    # ============================================================================================
+    def get_dino_outputs(self, x, return_depth_layers=False):
+        """Run DINO once and optionally return intermediate layers for DPT."""
         self.dino.eval()
         batch_size, num_frames, channel, height, width = x.shape
         x = x.view(-1, channel, height, width)
@@ -365,20 +362,46 @@ class Pointformer(nn.Module):
         x = x.to(device=dino_device, dtype=torch.float32)
         with torch.autocast('cuda', enabled=False):
             if self.cfg.MODEL.TRAIN_BACKBONE:
-                _ = self.dino(x)
+                dino_outputs = self.dino.get_intermediate_layers(
+                    x,
+                    n=[2, 5, 8, 11] if return_depth_layers else [11],
+                    return_class_token=return_depth_layers,
+                )
             else:
                 with torch.no_grad():
-                    _ = self.dino(x)
-        #using hooks to get the patch tokens
-        feat = self.feat_dict['dino'][:, self.dino.num_register_tokens + 1 :]
+                    dino_outputs = self.dino.get_intermediate_layers(
+                        x,
+                        n=[2, 5, 8, 11] if return_depth_layers else [11],
+                        return_class_token=return_depth_layers,
+                    )
+        # dino_outputs是如下这样的:
+        # [
+        #     (patch_tokens_layer2, cls_token_layer2),
+        #     (patch_tokens_layer5, cls_token_layer5),
+        #     (patch_tokens_layer8, cls_token_layer8),
+        #     (patch_tokens_layer11, cls_token_layer11),
+        # ]
+        if return_depth_layers:
+            hidden_states_for_dpt = [patch_tokens for patch_tokens, _ in dino_outputs]
+            feat = hidden_states_for_dpt[-1]
+            cls_token = dino_outputs[-1][1].unsqueeze(1).to(dino_device)
+        else:
+            hidden_states_for_dpt = None
+            cls_token = None
+            feat = dino_outputs[-1]
+
         feat_size = feat.shape[-1]
-        #dino patch side is fine
         feat = feat.view(batch_size, num_frames, self.dino_num_patch_side,
                          self.dino_num_patch_side, feat_size)
         feat = feat.to(next(self.parameters()).device)
 
-        return feat
+        return feat, cls_token, hidden_states_for_dpt
 
+    def get_dino_features(self, x):
+        """Get final-layer DINO features for appearance branch only."""
+        feat, _, _ = self.get_dino_outputs(x, return_depth_layers=False)
+        return feat
+    # ============================================================================================
 
     def pt_forward(self, x, metadata):
         """ Forward pass for point tracking based transformer model.
@@ -484,6 +507,8 @@ class Pointformer(nn.Module):
 
         depth_maps = None
         depth_features = None
+        cls_token = None
+        hidden_states_for_dpt = None
             
         hod_motion_feat = None
         cross_motion_feat = None
@@ -500,7 +525,19 @@ class Pointformer(nn.Module):
                 ).to(x.device)
             else:
                 if self.cfg.MODEL.FEAT_EXTRACTOR == "dino":
-                    feat_to_use = self.get_dino_features(x)
+
+                    # ============================================================================================
+                    use_online_dpt = (
+                        self.cfg.MODEL.USE_DEPTH
+                        and not skip_depth_extractor
+                        and self.depth_wrapper is not None
+                        and self.cfg.MODEL.DEPTH.MODEL == "dpt"
+                    )
+                    feat_to_use, cls_token, hidden_states_for_dpt = self.get_dino_outputs(
+                        x, return_depth_layers=use_online_dpt
+                    )
+                    # ============================================================================================
+
                     if self.cfg.POINT_INFO.USE_CORRELATION:
                         # for ablation study without point tracking module
                         new_metadata = get_points_using_correlation(self.cfg, feat_to_use)
@@ -523,26 +560,23 @@ class Pointformer(nn.Module):
                     depth_maps = metadata['depth_maps'].to(x.device).float()
                     depth_features = metadata['depth_features'].to(x.device).float() if 'depth_features' in metadata else None
                 elif self.depth_wrapper is not None and self.cfg.MODEL.DEPTH.MODEL == "dpt":
-                    # DPT model: use DINO intermediate layers to generate depth
-                    batch_size, num_frames, C, H, W = x.shape
-                    x_flat = x.view(-1, C, H, W)
-                    dino_device = next(self.dino.parameters()).device
-                    x_flat = x_flat.to(device=dino_device, dtype=torch.float32)
-
-                    cls_token = self.feat_dict['dino'][:, 0].unsqueeze(1).to(dino_device)
-                    with torch.autocast('cuda', enabled=False):
-                        hidden_states_for_dpt = self.dino.get_intermediate_layers(
-                            x_flat,
-                            n=[2, 5, 8, 11],
-                            return_class_token=False,
+                # ============================================================================================
+                    if hidden_states_for_dpt is None or cls_token is None:
+                        raise ValueError(
+                            "Online DPT depth requires DINO intermediate layers from the appearance extractor."
                         )
-
+                    batch_size, num_frames, _, H, W = x.shape
+                    hidden_states_for_dpt = [h.detach() for h in hidden_states_for_dpt]
+                    cls_token = cls_token.detach()
+                # ============================================================================================
                     depth_maps = self.depth_wrapper.get_dino_depth(
                         hidden_states_for_dpt,
                         cls_token,
                         target_size=(H, W)
                     )
-                    depth_maps = depth_maps.reshape(batch_size, num_frames, H, W)
+                    depth_maps = depth_maps.reshape(batch_size, num_frames, H, W).detach()
+                    hidden_states_for_dpt = None
+                    cls_token = None
                 elif self.depth_wrapper is not None:
                     depth_maps, _ = self.depth_wrapper.generate_depth_map_batch(x, disparity_to_depth=True)
                 else:
