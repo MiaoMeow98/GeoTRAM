@@ -111,7 +111,10 @@ class Pointformer(nn.Module):
             hod_motion_feat_dim= self.embed_dim,
             use_cross_motion_module= cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE,
             cross_motion_feat_dim= self.embed_dim,
-            output_dim= cfg.MODEL.FUSION.OUTPUT_DIM
+            output_dim= cfg.MODEL.FUSION.OUTPUT_DIM,
+            cross_attention_embedding_dim=cfg.MODEL.FUSION.CROSS_ATTENTION_EMBEDDING_DIM,
+            cross_attention_num_heads=cfg.MODEL.FUSION.CROSS_ATTENTION_NUM_HEADS,
+            cross_attention_num_layers=cfg.MODEL.FUSION.CROSS_ATTENTION_NUM_LAYERS,
         ).to(device)
                 
         # CLS token

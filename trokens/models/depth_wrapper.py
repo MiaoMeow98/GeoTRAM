@@ -47,11 +47,22 @@ class DepthWrapper:
             checkpoint_path = config_dict.get("CHECKPOINT_PATH", None)
             hf_model_id = config_dict.get("HF_MODEL_ID", "facebook/dpt-dinov2-base-nyu")
             hf_local_files_only = config_dict.get("HF_LOCAL_FILES_ONLY", True)
-            pretrained_source = (
-                checkpoint_path
-                if checkpoint_path and os.path.exists(checkpoint_path)
-                else hf_model_id
-            )
+            pretrained_source = hf_model_id
+            if checkpoint_path and os.path.exists(checkpoint_path):
+                checkpoint_path = Path(checkpoint_path)
+                # Only treat a local path as a DPT source if it looks like a HF model dir
+                # or a direct weight file. This avoids confusing the VDA checkpoint folder
+                # with the DPT model path during benchmarking.
+                is_hf_model_dir = checkpoint_path.is_dir() and (
+                    (checkpoint_path / "config.json").exists()
+                    and (
+                        (checkpoint_path / "model.safetensors").exists()
+                        or (checkpoint_path / "pytorch_model.bin").exists()
+                    )
+                )
+                is_weight_file = checkpoint_path.is_file()
+                if is_hf_model_dir or is_weight_file:
+                    pretrained_source = str(checkpoint_path)
             dpt_model = DPTForDepthEstimation.from_pretrained(
                 pretrained_source,
                 local_files_only=hf_local_files_only,

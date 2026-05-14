@@ -43,8 +43,8 @@ DATA:
   INPUT_CHANNEL_NUM: [3]
   MEAN: [0.5, 0.5, 0.5]
   STD: [0.5, 0.5, 0.5]
-  PATH_TO_DATA_DIR: "/scratch1/pulkit/ssv2"
-  PATH_PREFIX: "/home/gamir/DER-Roei/datasets/smthsmth/frames"
+  PATH_TO_DATA_DIR: "/home/s3544648/mml/trokens-depth/precompute_output/ssv2_small"
+  PATH_PREFIX: "/home/s3544648/mml/trokens-depth/precompute_output/ssv2_small"
   TRAIN_JITTER_SCALES_RELATIVE: [0.08, 1.0]
   TRAIN_JITTER_ASPECT_RELATIVE: [0.75, 1.3333]
   INV_UNIFORM_SAMPLE: True
