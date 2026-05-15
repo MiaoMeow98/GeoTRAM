@@ -27,7 +27,7 @@ POINT_INFO:
 TRAIN:
   ENABLE: True
   DATASET: Ssv2
-  BATCH_SIZE: 8
+  BATCH_SIZE: 1
   EVAL_PERIOD: 5
   CHECKPOINT_PERIOD: 1
   AUTO_RESUME: True
@@ -95,21 +95,18 @@ MODEL:
     IS_METRICS: False # Use metric depth variant
   DEPTH_EMBEDDER:
     INPUT_DEPTH_MAP_DIM: 256 # P*P
-    OUTPUT_DEPTH_EMBED_DIM: 768 # depth_embed_dim, for additive fusion we will project this embedding to dino_dim to match dimension
+    OUTPUT_DEPTH_EMBED_DIM: 64 # depth_embed_dim, for additive fusion we will project this embedding to dino_dim to match dimension
   FUSION:
     TYPE: cross_attention  # 'concat', 'add'
     OUTPUT_DIM: None # if none, determined by fusion type
-    CROSS_ATTENTION_EMBEDDING_DIM : None
     CROSS_ATTENTION_NUM_HEADS : 4
-    CROSS_ATTENTION_NUM_LAYERS : 2
+    CROSS_ATTENTION_NUM_LAYERS : 1
 TEST:
   ENABLE: True
   DATASET: Ssv2
-  BATCH_SIZE: 64
+  BATCH_SIZE: 32
 DATA_LOADER:
   NUM_WORKERS: 4
   PIN_MEMORY: True
-
-
 
 

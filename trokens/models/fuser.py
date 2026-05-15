@@ -44,7 +44,6 @@ class FusionModule(nn.Module):
         use_cross_motion_module=True,
         cross_motion_feat_dim=16,
         output_dim=None,
-        cross_attention_embedding_dim = None, 
         cross_attention_num_heads = 4,
         cross_attention_num_layers = 2
     ):
@@ -76,32 +75,23 @@ class FusionModule(nn.Module):
             if use_hod_motion_module:self.output_dim += hod_motion_feat_dim
             if use_cross_motion_module:self.output_dim += cross_motion_feat_dim
         elif fusion_type == 'cross_attention':
-            if cross_attention_embedding_dim is not None:
-                raise NotImplementedError(
-                    "cross_attention_embedding_dim requires projection layers; use None for now."
-                )
             self.output_dim = semantic_feat_dim
-            if use_depth: self.output_dim += depth_emb_dim
+            if use_depth: self.output_dim += semantic_feat_dim
             if use_hod_motion_module:self.output_dim += hod_motion_feat_dim
             if use_cross_motion_module:self.output_dim += cross_motion_feat_dim
-            if cross_attention_embedding_dim is None:
-                self._init_attention_transformer(
-                    semantic_feat_out_emb=semantic_feat_dim, 
-                    depth_feat_out_emb=depth_emb_dim, 
-                    hod_motion_emb=hod_motion_feat_dim, 
-                    cross_motion_emb=cross_motion_feat_dim, 
-                    cross_attention_num_heads = cross_attention_num_heads, 
-                    cross_attention_num_layers = cross_attention_num_layers
-                )
-            else:
-                self._init_attention_transformer(
-                    semantic_feat_out_emb=cross_attention_embedding_dim, 
-                    depth_feat_out_emb=cross_attention_embedding_dim, 
-                    hod_motion_emb=cross_attention_embedding_dim, 
-                    cross_motion_emb=cross_attention_embedding_dim, 
-                    cross_attention_num_heads = cross_attention_num_heads, 
-                    cross_attention_num_layers = cross_attention_num_layers
-                )
+            self.depth_to_semantic = (
+                nn.Linear(depth_emb_dim, semantic_feat_dim)
+                if use_depth and depth_emb_dim != semantic_feat_dim
+                else nn.Identity()
+            )
+            self._init_attention_transformer(
+                semantic_feat_out_emb=semantic_feat_dim,
+                depth_feat_out_emb=semantic_feat_dim,
+                hod_motion_emb=hod_motion_feat_dim,
+                cross_motion_emb=cross_motion_feat_dim,
+                cross_attention_num_heads=cross_attention_num_heads,
+                cross_attention_num_layers=cross_attention_num_layers,
+            )
         elif fusion_type == 'add':
             self.output_dim = semantic_feat_dim
         elif output_dim is not None:
@@ -125,7 +115,7 @@ class FusionModule(nn.Module):
 
     def _init_attention_transformer(self, semantic_feat_out_emb=768, depth_feat_out_emb=768, hod_motion_emb=768, cross_motion_emb=768, cross_attention_num_heads = 4, cross_attention_num_layers = 2 ):
         self.semantic_enc_layer = CrossAttentionEncoderLayer(
-            d_model=semantic_feat_out_emb, 
+            d_model=semantic_feat_out_emb,
             nhead=cross_attention_num_heads
         )
         self.semantic_transformer = CrossAttentionTransformerEncoder(
@@ -133,7 +123,7 @@ class FusionModule(nn.Module):
         )
 
         self.depth_enc_layer = CrossAttentionEncoderLayer(
-            d_model=depth_feat_out_emb, 
+            d_model=depth_feat_out_emb,
             nhead=cross_attention_num_heads
         )
         self.depth_transformer = CrossAttentionTransformerEncoder(
@@ -141,7 +131,7 @@ class FusionModule(nn.Module):
         )
 
         self.hod_enc_layer = CrossAttentionEncoderLayer(
-            d_model=hod_motion_emb, 
+            d_model=hod_motion_emb,
             nhead=cross_attention_num_heads
         )
         self.hod_transformer = CrossAttentionTransformerEncoder(
@@ -149,7 +139,7 @@ class FusionModule(nn.Module):
         )
 
         self.motion_enc_layer = CrossAttentionEncoderLayer(
-            d_model=cross_motion_emb, 
+            d_model=cross_motion_emb,
             nhead=cross_attention_num_heads
         )
         self.motion_transformer = CrossAttentionTransformerEncoder(
@@ -168,9 +158,7 @@ class FusionModule(nn.Module):
         if self.use_cross_motion_module and cross_motion_feat is not None:
             fused_feature = fused_feature + cross_motion_feat
             fusion_info.append("cross_motion")
-        # if fusion_info:
-        #     logger.debug(f"Fusion (ADD): combined {', '.join(fusion_info)} with semantic features. Output shape: {fused_feature.shape}")
-        
+
         return fused_feature
 
     def _concat_fusion(self, semantic_feat, depth_feat=None, hod_motion_feat=None, cross_motion_feat=None):
@@ -186,27 +174,32 @@ class FusionModule(nn.Module):
     def _cross_attention(self, semantic_feat, depth_feat, hod_motion_feat, cross_motion_feat):
         b, t = semantic_feat.shape[:2]
 
-        features = {
-            "semantic": semantic_feat,
-            "depth" : depth_feat,
-            "hod_motion" : hod_motion_feat,
-            "cross_motion" : cross_motion_feat,
-            }
-        transformers = {
-            "semantic": self.semantic_transformer,
-            "depth": self.depth_transformer,
-            "hod_motion": self.hod_transformer,
-            "cross_motion": self.motion_transformer
-            }
-
+        features = {"semantic": semantic_feat}
+        transformers = {"semantic": self.semantic_transformer}
+        if self.use_depth:
+            features["depth"] = depth_feat
+            transformers["depth"] = self.depth_transformer
+        if self.use_hod_motion_module:
+            features["hod_motion"] = hod_motion_feat
+            transformers["hod_motion"] = self.hod_transformer
+        if self.use_cross_motion_module:
+            features["cross_motion"] = cross_motion_feat
+            transformers["cross_motion"] = self.motion_transformer
+        
         features = {
             name: rearrange(feat, "b t p d -> (b t) p d")
             for name, feat in features.items()
         }
+        if "depth" in features:
+            features["depth"] = self.depth_to_semantic(features["depth"])
 
         fused = []
         for modality, modality_feat in features.items():
-            fused.append(transformers[modality](modality_feat, torch.cat([feat for other, feat in features.items() if other != modality],dim=1,)))
+            memory = torch.cat(
+                [feat for other, feat in features.items() if other != modality],
+                dim=1,
+            )
+            fused.append(transformers[modality](modality_feat, memory))
 
         return torch.cat(
             [rearrange(feat, "(b t) p d -> b t p d", b=b, t=t) for feat in fused],

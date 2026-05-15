@@ -2,9 +2,8 @@
 #SBATCH --job-name=ssv2small_cross_fusion_train
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
-#SBATCH --mem=64G
 #SBATCH --time=120:00:00
-#SBATCH --constraint="a40|a100|l40|l40s|h200nvl|rtx6000pro"
+#SBATCH --mem=40GB
 #SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/ssv2small_cross_fusion_train_%j.out
 #SBATCH --partition=main,students
 
@@ -27,6 +26,11 @@ export HTTP_PROXY=http://proxy.utwente.nl:3128
 export HTTPS_PROXY=http://proxy.utwente.nl:3128
 export http_proxy=http://proxy.utwente.nl:3128
 export https_proxy=http://proxy.utwente.nl:3128
+
+# Run W&B without requiring an API key on the compute node.
+export WANDB_MODE=offline
+export WANDB_SILENT=true
+export PYTORCH_ALLOC_CONF=expandable_segments:True
 
 # Path to store PyTorch models and weights
 export TORCH_HOME=../models

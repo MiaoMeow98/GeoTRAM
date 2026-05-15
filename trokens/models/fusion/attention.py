@@ -216,7 +216,8 @@ class CrossAttentionEncoderLayer(nn.Module):
             key=memory,
             value=memory,
             attn_mask=attn_mask,
-            key_padding_mask=memory_key_padding_mask
+            key_padding_mask=memory_key_padding_mask,
+            need_weights=False,
         )
 
         src = src + self.dropout1(src2)

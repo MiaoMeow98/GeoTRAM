@@ -332,7 +332,6 @@ _C.MF.RANDOM_POINTS = False
 _C.MODEL.FUSION = CfgNode()
 _C.MODEL.FUSION.TYPE = "add"  # 'concat', 'add', 'cross_fusion'
 _C.MODEL.FUSION.OUTPUT_DIM = None # if none, determined by fusion type  
-_C.MODEL.FUSION.CROSS_ATTENTION_EMBEDDING_DIM = None  
 _C.MODEL.FUSION.CROSS_ATTENTION_NUM_HEADS = 4  
 _C.MODEL.FUSION.CROSS_ATTENTION_NUM_LAYERS = 2  
 
