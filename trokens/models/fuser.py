@@ -48,7 +48,7 @@ class FusionModule(nn.Module):
         cross_attention_num_layers = 2,
         cross_attention_use_ffn = False,
         cross_attention_along_dim = "spatial", # options "spatial", "temporal"
-        gated_fusion_hidden_dim = 128,
+        gated_fusion_hidden_dim = 512,
         gated_fusion_output_dim = 768
     ):
         """ Feature fusion.
@@ -208,8 +208,10 @@ class FusionModule(nn.Module):
         
         total_input_dim = sum(self.gated_dims)
         self.gated_gate = nn.Sequential(
+            nn.LayerNorm(total_input_dim),
             nn.Linear(total_input_dim, gated_fusion_hidden_dim),
             nn.ReLU(inplace=True),
+            nn.Dropout(0.1),
             nn.Linear(gated_fusion_hidden_dim, len(self.gated_modalities))
         ) # logit per modality for softmax gating
 

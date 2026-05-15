@@ -365,8 +365,8 @@ class Pointformer(nn.Module):
         batch_size, num_frames, channel, height, width = x.shape
         x = x.view(-1, channel, height, width)
         dino_device = next(self.dino.parameters()).device
-        x = x.to(device=dino_device, dtype=torch.float32)
-        with torch.autocast('cuda', enabled=False):
+        x = x.to(device=dino_device)
+        with torch.autocast('cuda', enabled=self.cfg.TRAIN.MIXED_PRECISION):
             if self.cfg.MODEL.TRAIN_BACKBONE:
                 dino_outputs = self.dino.get_intermediate_layers(
                     x,
@@ -566,14 +566,15 @@ class Pointformer(nn.Module):
                             "Online DPT depth requires DINO intermediate layers from the appearance extractor."
                         )
                     batch_size, num_frames, _, H, W = x.shape
-                    hidden_states_for_dpt = [h.detach() for h in hidden_states_for_dpt]
-                    cls_token = cls_token.detach()
+                    hidden_states_for_dpt = [h.detach().float() for h in hidden_states_for_dpt]
+                    cls_token = cls_token.detach().float()
                 # ============================================================================================
-                    depth_maps = self.depth_wrapper.get_dino_depth(
-                        hidden_states_for_dpt,
-                        cls_token,
-                        target_size=(H, W)
-                    )
+                    with torch.autocast("cuda", enabled=False):
+                        depth_maps = self.depth_wrapper.get_dino_depth(
+                            hidden_states_for_dpt,
+                            cls_token,
+                            target_size=(H, W),
+                        )
                     depth_maps = depth_maps.reshape(batch_size, num_frames, H, W).detach()
                     hidden_states_for_dpt = None
                     cls_token = None
