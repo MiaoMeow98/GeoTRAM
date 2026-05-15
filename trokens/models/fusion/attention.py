@@ -175,11 +175,20 @@ class AxialAttention(nn.Module):
         nn.init.normal_(self.relative, 0.0, math.sqrt(1.0 / self.group_planes))
 
 class CrossAttentionEncoderLayer(nn.Module):
-    def __init__(self, d_model, nhead, dim_feedforward=2048, dropout=0.1, activation="relu"):
+    def __init__(
+        self,
+        d_model,
+        nhead,
+        dim_feedforward=2048,
+        dropout=0.1,
+        activation="relu",
+        use_ffn=True,
+    ):
         super().__init__()
 
         self.d_model = d_model
         self.nhead = nhead
+        self.use_ffn = use_ffn
 
         self.cross_attention = nn.MultiheadAttention(
             embed_dim=d_model,
@@ -188,22 +197,22 @@ class CrossAttentionEncoderLayer(nn.Module):
             batch_first=True
         )
 
-        self.linear1 = nn.Linear(d_model, dim_feedforward)
-        self.dropout = nn.Dropout(dropout)
-        self.linear2 = nn.Linear(dim_feedforward, d_model)
-
         self.norm1 = nn.LayerNorm(d_model)
-        self.norm2 = nn.LayerNorm(d_model)
-
         self.dropout1 = nn.Dropout(dropout)
-        self.dropout2 = nn.Dropout(dropout)
 
-        if activation == "relu":
-            self.activation = nn.ReLU()
-        elif activation == "gelu":
-            self.activation = nn.GELU()
-        else:
-            raise ValueError(f"Unsupported activation: {activation}")
+        if self.use_ffn:
+            self.linear1 = nn.Linear(d_model, dim_feedforward)
+            self.dropout2 = nn.Dropout(dropout)
+            self.linear2 = nn.Linear(dim_feedforward, d_model)
+            self.norm2 = nn.LayerNorm(d_model)
+            self.dropout3 = nn.Dropout(dropout)
+
+            if activation == "relu":
+                self.activation = nn.ReLU()
+            elif activation == "gelu":
+                self.activation = nn.GELU()
+            else:
+                raise ValueError(f"Unsupported activation: {activation}")
 
     def forward(self, src, memory, attn_mask=None, memory_key_padding_mask=None):
         """
@@ -223,9 +232,12 @@ class CrossAttentionEncoderLayer(nn.Module):
         src = src + self.dropout1(src2)
         src = self.norm1(src)
 
-        src2 = self.linear2(self.dropout(self.activation(self.linear1(src))))
+        if not self.use_ffn:
+            return src
 
-        src = src + self.dropout2(src2)
+        src2 = self.linear2(self.dropout2(self.activation(self.linear1(src))))
+
+        src = src + self.dropout3(src2)
         src = self.norm2(src)
 
         return src

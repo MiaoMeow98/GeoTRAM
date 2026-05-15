@@ -4,6 +4,7 @@
 import os
 import pprint
 import warnings
+from contextlib import nullcontext
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -220,6 +221,8 @@ def train_epoch(
         )
     lr = optim.get_epoch_lr(cur_epoch, cfg)
     optim.set_lr(optimizer, lr, log=True)
+    grad_accum_steps = max(1, cfg.TRAIN.GRAD_ACCUM_STEPS)
+    optimizer.zero_grad(set_to_none=True)
     for cur_iter, (inputs, labels, _vid_idx, meta) in enumerate(train_loader):
         if cur_iter > len(train_loader):
             break
@@ -227,8 +230,6 @@ def train_epoch(
         if cfg.NUM_GPUS:
             inputs, labels, meta = misc.iter_to_cuda([inputs, labels, meta])
         # Update the learning rate.
-
-
         train_meter.data_toc()
         if cfg.MIXUP.ENABLE:
             samples, labels = mixup_fn(inputs[0], labels)
@@ -266,23 +267,35 @@ def train_epoch(
 
         misc.check_nan_losses(loss)
         # Perform the backward pass.
-        optimizer.zero_grad()
-        scaler.scale(loss).backward()
-        # Unscales the gradients of optimizer's assigned params in-place
-        scaler.unscale_(optimizer)
-        # Clip gradients if necessary
-        if cfg.SOLVER.CLIP_GRAD_VAL:
-            torch.nn.utils.clip_grad_value_(
-                model.parameters(), cfg.SOLVER.CLIP_GRAD_VAL
-            )
-        elif cfg.SOLVER.CLIP_GRAD_L2NORM:
-            torch.nn.utils.clip_grad_norm_(
-                model.parameters(), cfg.SOLVER.CLIP_GRAD_L2NORM
-            )
+        scaled_loss = loss / grad_accum_steps
+        is_update_iter = (
+            (cur_iter + 1) % grad_accum_steps == 0
+            or cur_iter + 1 == len(train_loader)
+        )
+        sync_context = (
+            model.no_sync()
+            if cfg.NUM_GPUS > 1 and not is_update_iter and hasattr(model, "no_sync")
+            else nullcontext()
+        )
+        with sync_context:
+            scaler.scale(scaled_loss).backward()
+        if is_update_iter:
+            # Unscales the gradients of optimizer's assigned params in-place
+            scaler.unscale_(optimizer)
+            # Clip gradients if necessary
+            if cfg.SOLVER.CLIP_GRAD_VAL:
+                torch.nn.utils.clip_grad_value_(
+                    model.parameters(), cfg.SOLVER.CLIP_GRAD_VAL
+                )
+            elif cfg.SOLVER.CLIP_GRAD_L2NORM:
+                torch.nn.utils.clip_grad_norm_(
+                    model.parameters(), cfg.SOLVER.CLIP_GRAD_L2NORM
+                )
 
-        # Update the parameters.
-        scaler.step(optimizer)
-        scaler.update()
+            # Update the parameters.
+            scaler.step(optimizer)
+            scaler.update()
+            optimizer.zero_grad(set_to_none=True)
 
         top1_err, top5_err = None, None
         top1_err, top5_err = None, None
