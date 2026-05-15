@@ -14,6 +14,7 @@ FEW_SHOT:
   DIST_NORM: none
   TRAIN_OG_EPISODES: True
 POINT_INFO:
+  NAME: cotracker3_bip_fr_32_depthfast
   PT_FIX_SAMPLING_TRAIN: True
   PT_FIX_SAMPLING_TEST: True
   USE_PT_QUERY_MASK: True
@@ -26,7 +27,7 @@ POINT_INFO:
 TRAIN:
   ENABLE: True
   DATASET: Ssv2
-  BATCH_SIZE: 32
+  BATCH_SIZE: 8
   EVAL_PERIOD: 5
   CHECKPOINT_PERIOD: 1
   AUTO_RESUME: True
@@ -40,15 +41,15 @@ DATA:
   TRAIN_JITTER_SCALES: [256, 320]
   TRAIN_CROP_SIZE: 224
   TEST_CROP_SIZE: 224
-  INPUT_CHANNEL_NUM: [3]
   MEAN: [0.5, 0.5, 0.5]
   STD: [0.5, 0.5, 0.5]
-  PATH_TO_DATA_DIR: "/home/s3544648/mml/trokens-depth/precompute_output/ssv2_small"
-  PATH_PREFIX: "/home/s3544648/mml/trokens-depth/precompute_output/ssv2_small"
   TRAIN_JITTER_SCALES_RELATIVE: [0.08, 1.0]
   TRAIN_JITTER_ASPECT_RELATIVE: [0.75, 1.3333]
   INV_UNIFORM_SAMPLE: True
   RANDOM_FLIP: False
+  PATH_TO_TROKEN_PT_DATA: "/home/s3758869/trokens-depth/precompute_output/point_tracking"
+  PATH_TO_DATA_DIR: "/home/s3544648/mml/trokens-depth/precompute_output/ssv2_small"
+  PATH_PREFIX: "/home/s3544648/mml/trokens-depth/precompute_output/ssv2_small/20bn-something-something-v2"
 AUG:
   NUM_SAMPLE: 1
   ENABLE: False
@@ -82,13 +83,22 @@ MODEL:
   RESNET_TYPE:
     None
   USE_DEPTH: False # Set to True to enable depth-feature fusion
+  USE_PRECOMPUTED_DEPTH: False
   DEPTH:
-    # VideoDepthAnything model configuration
-    ENCODER: "vitl" # "vits", "vitb", "vitl"
+    MODEL : "dpt" # 'dpt' or 'video_depth_anything'
+    ENCODER: "vitb" # "vits", "vitb", "vitl"
     INPUT_SIZE: 518 # Input resolution 
     MAX_RES: 1280 # Maximum resolution
     FP32: False  # Use FP32 precision (default: FP16 for memory efficiency)
     IS_METRICS: False # Use metric depth variant
+  DEPTH_EMBEDDER:
+    INPUT_DEPTH_MAP_DIM: 256 # P*P
+    OUTPUT_DEPTH_EMBED_DIM: 64 # depth_embed_dim, for additive fusion we will project this embedding to dino_dim to match dimension
+  FUSION:
+    TYPE: add  # 'concat', 'add'
+    OUTPUT_DIM: None # if none, determined by fusion type
+    CROSS_ATTENTION_NUM_HEADS : 4
+    CROSS_ATTENTION_NUM_LAYERS : 1
 TEST:
   ENABLE: True
   DATASET: Ssv2

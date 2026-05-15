@@ -85,7 +85,6 @@ MODEL:
     None
   USE_DEPTH: True # Set to True to enable depth-feature fusion
   USE_PRECOMPUTED_DEPTH: False
-
   DEPTH:
     MODEL : "dpt" # 'dpt' or 'video_depth_anything'
     ENCODER: "vitb" # "vits", "vitb", "vitl"

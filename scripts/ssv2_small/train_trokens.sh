@@ -1,10 +1,10 @@
 #!/bin/bash
-#SBATCH --job-name=ssv2small_cross_fusion_train
+#SBATCH --job-name=ssv2small_baseline_train
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --time=120:00:00
 #SBATCH --mem=40GB
-#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/ssv2small_cross_fusion_train_%j.out
+#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/ssv2small_baseline_train_%j.out
 #SBATCH --partition=main,students
 
 set -euo pipefail
@@ -17,9 +17,9 @@ nvidia-smi
 cd /home/s3758869/trokens-depth
 
 # config, dataset, exp
-export CONFIG_TO_USE=configs/trokens/ssv2_small/fusion_ablation/cross_attention.yaml
+export CONFIG_TO_USE=configs/trokens/ssv2_small/ssv2_small.yaml
 export DATASET=Ssv2
-export EXP_NAME=ssv2small_cross_fusion_5way_1shot
+export EXP_NAME=ssv2small_baseline_5way_1shot
 
 # Configure HTTP proxy necessary for HPC internet connection
 export HTTP_PROXY=http://proxy.utwente.nl:3128
