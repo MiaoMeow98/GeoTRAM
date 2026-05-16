@@ -8,6 +8,7 @@ import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from trokens.models.fusion.positional_encoding import FixedPositionalEncoding, LearnedPositionalEncoding
 import copy
 
 
@@ -23,7 +24,8 @@ class SelfAttention(nn.Module):
         ffn_hidden_dim=512,
         ffn_dropout=0.1,
         use_pos_encoding=False,
-        pos_encoding_type='fixed'  # 'fixed' or 'learned'
+        pos_encoding_type='fixed',  # 'fixed' or 'learned'
+        max_seq_length=1024
     ):
         super().__init__()
         self.dim = dim
@@ -60,54 +62,30 @@ class SelfAttention(nn.Module):
         # Positional encoding (optional)
         if use_pos_encoding:
             self.pos_encoding_type = pos_encoding_type
-            if pos_encoding_type == 'learned':
-                # Will be created on first forward pass when we know sequence length
-                self.pos_embed = None
-                self._pos_embed_created = False
-            else:  # fixed
-                self.register_buffer("pos_encoding", self._get_fixed_pos_encoding(dim, max_len=1024))
+            if pos_encoding_type == 'fixed':
+                self.pos_encoding = FixedPositionalEncoding(
+                    embedding_dim=dim, 
+                    max_length=max_seq_length
+                )
+            else:  # learned
+                self.pos_encoding = LearnedPositionalEncoding(
+                    max_position_embeddings=max_seq_length,
+                    embedding_dim=dim,
+                    seq_length=max_seq_length
+                )
         else:
             self.pos_encoding_type = None
-            self.pos_embed = None
-    
-    def _get_fixed_pos_encoding(self, d_model, max_len=1024):
-        """Generate fixed positional encoding (sinusoidal)."""
-        pe = torch.zeros(max_len, d_model)
-        position = torch.arange(0, max_len, dtype=torch.float).unsqueeze(1)
-        div_term = torch.exp(torch.arange(0, d_model, 2).float() * 
-                           (-math.log(10000.0) / d_model))
-        pe[:, 0::2] = torch.sin(position * div_term)
-        pe[:, 1::2] = torch.cos(position * div_term)
-        return pe  # [max_len, d_model]
-    
-    def _apply_positional_encoding(self, x):
-        """Apply positional encoding to input."""
-        B, N, C = x.shape
-        
-        if self.pos_encoding_type == 'fixed':
-            # Add fixed positional encoding
-            x = x + self.pos_encoding[:N, :].unsqueeze(0)  # [1, N, C]
-        elif self.pos_encoding_type == 'learned':
-            # Create learned positional encoding on first forward pass
-            if self.pos_embed is None:
-                self.pos_embed = nn.Parameter(torch.zeros(1, N, C))
-                nn.init.trunc_normal_(self.pos_embed, std=0.02)
-                self._pos_embed_created = True
-            x = x + self.pos_embed[:, :N, :]
-        
-        return x
+            self.pos_encoding = None
 
     def forward(self, x):
         B, N, C = x.shape
         
         # Apply positional encoding before attention
-        if self.use_pos_encoding:
-            x_with_pos = self._apply_positional_encoding(x)
-        else:
-            x_with_pos = x
+        if self.use_pos_encoding and self.pos_encoding is not None:
+            x = self.pos_encoding(x)
         
         # Self-attention with pre-normalization
-        x_norm = self.norm1(x_with_pos)
+        x_norm = self.norm1(x)
         
         qkv = (
             self.qkv(x_norm)
@@ -125,7 +103,7 @@ class SelfAttention(nn.Module):
         attn_out = self.proj_drop(attn_out)
         
         # Residual connection
-        x = x_with_pos + attn_out
+        x = x + attn_out
         
         # FFN with pre-normalization (optional)
         if self.use_ffn and self.ffn is not None and self.norm2 is not None:
