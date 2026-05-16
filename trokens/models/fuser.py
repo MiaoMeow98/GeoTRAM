@@ -43,6 +43,9 @@ class FusionModule(nn.Module):
         hod_motion_feat_dim=16,
         self_attention_num_heads=4,
         self_attention_dropout_rate=0,
+        self_attention_use_ffn=False,
+        self_attention_use_pos_encoding=False,
+        self_attention_pos_encoding_type='fixed',  # 'fixed' or 'learned'
         use_cross_motion_module=True,
         cross_motion_feat_dim=16,
         output_dim=None,
@@ -90,13 +93,15 @@ class FusionModule(nn.Module):
                 self.output_dim += hod_motion_feat_dim
             if use_cross_motion_module:
                 self.output_dim += cross_motion_feat_dim
-
             self._init_self_attention(
                 semantic_feat_dim=semantic_feat_dim,
                 depth_emb_dim=depth_emb_dim,
                 hod_motion_feat_dim=hod_motion_feat_dim,
                 cross_motion_feat_dim=cross_motion_feat_dim,
                 self_attention_num_heads=self_attention_num_heads,
+                self_attention_use_ffn=self_attention_use_ffn,
+                self_attention_use_pos_encoding=self_attention_use_pos_encoding,
+                self_attention_pos_encoding_type=self_attention_pos_encoding_type,
                 self_attention_dropout_rate=self_attention_dropout_rate
             )
             
@@ -168,26 +173,41 @@ class FusionModule(nn.Module):
         elif self.fusion_type == 'gated_cross_attention':
             return self._gated_cross_attention(semantic_feat, depth_feat, hod_motion_feat, cross_motion_feat)
         
-    def _init_self_attention(self, semantic_feat_dim=768, depth_emb_dim=768, hod_motion_feat_dim=768, cross_motion_feat_dim=768, self_attention_num_heads=4, self_attention_dropout_rate=0.1):
-        self.semantic_attn = SelfAttention(
-                dim = semantic_feat_dim,
+    def _init_self_attention(self, semantic_feat_dim=768, depth_emb_dim=768, hod_motion_feat_dim=768, cross_motion_feat_dim=768, self_attention_num_heads=4, self_attention_use_ffn=False, self_attention_use_pos_encoding=False, self_attention_pos_encoding_type='fixed', self_attention_dropout_rate=0.1):
+            self.semantic_attn = SelfAttention(
+                dim=semantic_feat_dim,
                 heads=self_attention_num_heads,
-                dropout_rate=self_attention_dropout_rate
+                dropout_rate=self_attention_dropout_rate,
+                use_ffn=self_attention_use_ffn,
+                use_pos_encoding=self_attention_use_pos_encoding,
+                pos_encoding_type=self_attention_pos_encoding_type
             )
-        self.depth_attn = SelfAttention(
-                dim = depth_emb_dim,
+            
+            self.depth_attn = SelfAttention(
+                dim=depth_emb_dim,
                 heads=self_attention_num_heads,
-                dropout_rate=self_attention_dropout_rate
+                dropout_rate=self_attention_dropout_rate,
+                use_ffn=self_attention_use_ffn,
+                use_pos_encoding=self_attention_use_pos_encoding,
+                pos_encoding_type=self_attention_pos_encoding_type
             ) if self.use_depth else None
-        self.hod_motion_attn = SelfAttention(
-                dim = hod_motion_feat_dim,
+            
+            self.hod_motion_attn = SelfAttention(
+                dim=hod_motion_feat_dim,
                 heads=self_attention_num_heads,
-                dropout_rate=self_attention_dropout_rate
+                dropout_rate=self_attention_dropout_rate,
+                use_ffn=self_attention_use_ffn,
+                use_pos_encoding=self_attention_use_pos_encoding,
+                pos_encoding_type=self_attention_pos_encoding_type
             ) if self.use_hod_motion_module else None
-        self.cross_motion_attn = SelfAttention(
-                dim = cross_motion_feat_dim,
+            
+            self.cross_motion_attn = SelfAttention(
+                dim=cross_motion_feat_dim,
                 heads=self_attention_num_heads,
-                dropout_rate=self_attention_dropout_rate
+                dropout_rate=self_attention_dropout_rate,
+                use_ffn=self_attention_use_ffn,
+                use_pos_encoding=self_attention_use_pos_encoding,
+                pos_encoding_type=self_attention_pos_encoding_type
             ) if self.use_cross_motion_module else None
 
     def _init_attention_transformer(self, semantic_feat_out_emb=768, depth_feat_out_emb=768, hod_motion_emb=768, cross_motion_emb=768, cross_attention_num_heads = 4, cross_attention_num_layers = 2,
