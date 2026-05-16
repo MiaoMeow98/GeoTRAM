@@ -41,6 +41,8 @@ class FusionModule(nn.Module):
         depth_emb_dim=32,
         use_hod_motion_module=True,
         hod_motion_feat_dim=16,
+        self_attention_num_heads=4,
+        self_attention_dropout_rate=0,
         use_cross_motion_module=True,
         cross_motion_feat_dim=16,
         output_dim=None,
@@ -80,6 +82,24 @@ class FusionModule(nn.Module):
             if use_cross_motion_module:self.output_dim += cross_motion_feat_dim
         elif fusion_type == 'add':
             self.output_dim = semantic_feat_dim
+        elif fusion_type == 'self_attention':
+            self.output_dim = semantic_feat_dim
+            if use_depth: 
+                self.output_dim += depth_emb_dim
+            if use_hod_motion_module:
+                self.output_dim += hod_motion_feat_dim
+            if use_cross_motion_module:
+                self.output_dim += cross_motion_feat_dim
+
+            self._init_self_attention(
+                semantic_feat_dim=semantic_feat_dim,
+                depth_emb_dim=depth_emb_dim,
+                hod_motion_feat_dim=hod_motion_feat_dim,
+                cross_motion_feat_dim=cross_motion_feat_dim,
+                self_attention_num_heads=self_attention_num_heads,
+                self_attention_dropout_rate=self_attention_dropout_rate
+            )
+            
         elif fusion_type == 'cross_attention':
             self.output_dim = semantic_feat_dim
             if use_depth: 
@@ -139,12 +159,36 @@ class FusionModule(nn.Module):
             return self._concat_fusion(semantic_feat, depth_feat, hod_motion_feat, cross_motion_feat)
         elif self.fusion_type == 'add':
             return self._add_fusion(semantic_feat, depth_feat, hod_motion_feat, cross_motion_feat)
+        elif self.fusion_type == 'self_attention':
+            return self._self_attention_fusion(semantic_feat, depth_feat, hod_motion_feat, cross_motion_feat)
         elif self.fusion_type == 'cross_attention':
             return self._cross_attention(semantic_feat, depth_feat, hod_motion_feat, cross_motion_feat)
         elif self.fusion_type == 'gated_softmax_fusion':
             return self._gated_softmax_fusion(semantic_feat, depth_feat, hod_motion_feat, cross_motion_feat)
         elif self.fusion_type == 'gated_cross_attention':
             return self._gated_cross_attention(semantic_feat, depth_feat, hod_motion_feat, cross_motion_feat)
+        
+    def _init_self_attention(self, semantic_feat_dim=768, depth_emb_dim=768, hod_motion_feat_dim=768, cross_motion_feat_dim=768, self_attention_num_heads=4, self_attention_dropout_rate=0.1):
+        self.semantic_attn = SelfAttention(
+                dim = semantic_feat_dim,
+                heads=self_attention_num_heads,
+                dropout_rate=self_attention_dropout_rate
+            )
+        self.depth_attn = SelfAttention(
+                dim = depth_emb_dim,
+                heads=self_attention_num_heads,
+                dropout_rate=self_attention_dropout_rate
+            ) if self.use_depth else None
+        self.hod_motion_attn = SelfAttention(
+                dim = hod_motion_feat_dim,
+                heads=self_attention_num_heads,
+                dropout_rate=self_attention_dropout_rate
+            ) if self.use_hod_motion_module else None
+        self.cross_motion_attn = SelfAttention(
+                dim = cross_motion_feat_dim,
+                heads=self_attention_num_heads,
+                dropout_rate=self_attention_dropout_rate
+            ) if self.use_cross_motion_module else None
 
     def _init_attention_transformer(self, semantic_feat_out_emb=768, depth_feat_out_emb=768, hod_motion_emb=768, cross_motion_emb=768, cross_attention_num_heads = 4, cross_attention_num_layers = 2,
                                     cross_attention_use_ffn = False,     cross_attention_along_dim = "spatial"
@@ -241,6 +285,42 @@ class FusionModule(nn.Module):
         if self.use_cross_motion_module and cross_motion_feat is not None:
             features.append(cross_motion_feat)
         return torch.cat(features, dim=-1)
+
+    def _self_attention_fusion(self, semantic_feat, depth_feat=None, hod_motion_feat=None, cross_motion_feat=None):
+        b, t, p, d = semantic_feat.shape
+        
+        # Reshape from [B, T, P, D] to [B*T, P, D] for attention
+        semantic_reshaped = rearrange(semantic_feat, "b t p d -> (b t) p d")
+        semantic_attended = self.semantic_attn(semantic_reshaped)
+        semantic_attended = rearrange(semantic_attended, "(b t) p d -> b t p d", b=b, t=t)
+        
+        if self.depth_attn is not None and depth_feat is not None:
+            depth_reshaped = rearrange(depth_feat, "b t p d -> (b t) p d")
+            depth_attended = self.depth_attn(depth_reshaped)
+            depth_attended = rearrange(depth_attended, "(b t) p d -> b t p d", b=b, t=t)
+        else:
+            depth_attended = None
+        
+        if self.hod_motion_attn is not None and hod_motion_feat is not None:
+            hod_reshaped = rearrange(hod_motion_feat, "b t p d -> (b t) p d")
+            hod_attended = self.hod_motion_attn(hod_reshaped)
+            hod_attended = rearrange(hod_attended, "(b t) p d -> b t p d", b=b, t=t)
+        else:
+            hod_attended = None
+        
+        if self.cross_motion_attn is not None and cross_motion_feat is not None:
+            cross_reshaped = rearrange(cross_motion_feat, "b t p d -> (b t) p d")
+            cross_attended = self.cross_motion_attn(cross_reshaped)
+            cross_attended = rearrange(cross_attended, "(b t) p d -> b t p d", b=b, t=t)
+        else:
+            cross_attended = None
+        
+        return self._concat_fusion(
+            semantic_attended, 
+            depth_attended, 
+            hod_attended, 
+            cross_attended
+        )
 
     def _cross_attention(self, semantic_feat, depth_feat, hod_motion_feat, cross_motion_feat, return_per_modality=False):
         b, t, p, d = semantic_feat.shape
