@@ -13,38 +13,125 @@ import copy
 
 class SelfAttention(nn.Module):
     def __init__(
-        self, dim, heads=8, qkv_bias=False, qk_scale=None, dropout_rate=0.0
+        self, 
+        dim, 
+        heads=8, 
+        qkv_bias=False, 
+        qk_scale=None, 
+        dropout_rate=0.0,
+        use_ffn=False,
+        ffn_hidden_dim=512,
+        ffn_dropout=0.1,
+        use_pos_encoding=False,
+        pos_encoding_type='fixed'  # 'fixed' or 'learned'
     ):
         super().__init__()
+        self.dim = dim
         self.num_heads = heads
+        self.use_ffn = use_ffn
+        self.use_pos_encoding = use_pos_encoding
+        
         head_dim = dim // heads
         self.scale = qk_scale or head_dim**-0.5
 
+        # Attention components
         self.qkv = nn.Linear(dim, dim * 3, bias=qkv_bias)
         self.attn_drop = nn.Dropout(dropout_rate)
         self.proj = nn.Linear(dim, dim)
         self.proj_drop = nn.Dropout(dropout_rate)
+        
+        # Layer normalization
+        self.norm1 = nn.LayerNorm(dim)
+        
+        # FFN components (optional)
+        if use_ffn:
+            self.norm2 = nn.LayerNorm(dim)
+            self.ffn = nn.Sequential(
+                nn.Linear(dim, ffn_hidden_dim),
+                nn.ReLU(),
+                nn.Dropout(ffn_dropout),
+                nn.Linear(ffn_hidden_dim, dim),
+                nn.Dropout(ffn_dropout)
+            )
+        else:
+            self.norm2 = None
+            self.ffn = None
+        
+        # Positional encoding (optional)
+        if use_pos_encoding:
+            self.pos_encoding_type = pos_encoding_type
+            if pos_encoding_type == 'learned':
+                # Will be created on first forward pass when we know sequence length
+                self.pos_embed = None
+                self._pos_embed_created = False
+            else:  # fixed
+                self.register_buffer("pos_encoding", self._get_fixed_pos_encoding(dim, max_len=1024))
+        else:
+            self.pos_encoding_type = None
+            self.pos_embed = None
+    
+    def _get_fixed_pos_encoding(self, d_model, max_len=1024):
+        """Generate fixed positional encoding (sinusoidal)."""
+        pe = torch.zeros(max_len, d_model)
+        position = torch.arange(0, max_len, dtype=torch.float).unsqueeze(1)
+        div_term = torch.exp(torch.arange(0, d_model, 2).float() * 
+                           (-math.log(10000.0) / d_model))
+        pe[:, 0::2] = torch.sin(position * div_term)
+        pe[:, 1::2] = torch.cos(position * div_term)
+        return pe  # [max_len, d_model]
+    
+    def _apply_positional_encoding(self, x):
+        """Apply positional encoding to input."""
+        B, N, C = x.shape
+        
+        if self.pos_encoding_type == 'fixed':
+            # Add fixed positional encoding
+            x = x + self.pos_encoding[:N, :].unsqueeze(0)  # [1, N, C]
+        elif self.pos_encoding_type == 'learned':
+            # Create learned positional encoding on first forward pass
+            if self.pos_embed is None:
+                self.pos_embed = nn.Parameter(torch.zeros(1, N, C))
+                nn.init.trunc_normal_(self.pos_embed, std=0.02)
+                self._pos_embed_created = True
+            x = x + self.pos_embed[:, :N, :]
+        
+        return x
 
     def forward(self, x):
         B, N, C = x.shape
+        
+        # Apply positional encoding before attention
+        if self.use_pos_encoding:
+            x_with_pos = self._apply_positional_encoding(x)
+        else:
+            x_with_pos = x
+        
+        # Self-attention with pre-normalization
+        x_norm = self.norm1(x_with_pos)
+        
         qkv = (
-            self.qkv(x)
+            self.qkv(x_norm)
             .reshape(B, N, 3, self.num_heads, C // self.num_heads)
             .permute(2, 0, 3, 1, 4)
         )
-        q, k, v = (
-            qkv[0],
-            qkv[1],
-            qkv[2],
-        )  # make torchscript happy (cannot use tensor as tuple)
+        q, k, v = qkv[0], qkv[1], qkv[2]
 
         attn = (q @ k.transpose(-2, -1)) * self.scale
         attn = attn.softmax(dim=-1)
         attn = self.attn_drop(attn)
 
-        x = (attn @ v).transpose(1, 2).reshape(B, N, C)
-        x = self.proj(x)
-        x = self.proj_drop(x)
+        attn_out = (attn @ v).transpose(1, 2).reshape(B, N, C)
+        attn_out = self.proj(attn_out)
+        attn_out = self.proj_drop(attn_out)
+        
+        # Residual connection
+        x = x_with_pos + attn_out
+        
+        # FFN with pre-normalization (optional)
+        if self.use_ffn and self.ffn is not None and self.norm2 is not None:
+            ffn_out = self.ffn(self.norm2(x))
+            x = x + ffn_out
+        
         return x
 
 
