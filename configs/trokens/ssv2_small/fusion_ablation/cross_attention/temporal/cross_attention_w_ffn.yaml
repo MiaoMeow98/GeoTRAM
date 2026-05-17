@@ -27,8 +27,8 @@ POINT_INFO:
 TRAIN:
   ENABLE: True
   DATASET: Ssv2
-  BATCH_SIZE: 2
-  GRAD_ACCUM_STEPS: 16
+  BATCH_SIZE: 32
+  GRAD_ACCUM_STEPS: 8
   EVAL_PERIOD: 5
   CHECKPOINT_PERIOD: 1
   AUTO_RESUME: True
@@ -97,12 +97,12 @@ MODEL:
     INPUT_DEPTH_MAP_DIM: 256 # P*P
     OUTPUT_DEPTH_EMBED_DIM: 64 # depth_embed_dim, for additive fusion we will project this embedding to dino_dim to match dimension
   FUSION:
-    TYPE: cross_attention  # 'concat', 'add'
+    TYPE: cross_attention
     OUTPUT_DIM: None # if none, determined by fusion type
     CROSS_ATTENTION_NUM_HEADS : 4
     CROSS_ATTENTION_NUM_LAYERS : 1
     CROSS_ATTENTION_USE_FFN: True
-    CROSS_ATTENTION_ALONG_DIM: spatial
+    CROSS_ATTENTION_ALONG_DIM: temporal
 TEST:
   ENABLE: True
   DATASET: Ssv2
@@ -110,4 +110,3 @@ TEST:
 DATA_LOADER:
   NUM_WORKERS: 4
   PIN_MEMORY: True
-

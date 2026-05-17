@@ -2,7 +2,7 @@
 #SBATCH --job-name=ssv2small_baseline_train
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
-#SBATCH --time=120:00:00
+#SBATCH --time=40:00:00
 #SBATCH --mem=40GB
 #SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/ssv2small_baseline_train_%j.out
 #SBATCH --partition=main,students
@@ -17,9 +17,9 @@ nvidia-smi
 cd /home/s3758869/trokens-depth
 
 # config, dataset, exp
-export CONFIG_TO_USE=configs/trokens/ssv2_small/ssv2_small.yaml
-export DATASET=Ssv2
-export EXP_NAME=ssv2small_baseline_5way_1shot
+export CONFIG_TO_USE=${CONFIG_TO_USE:-configs/trokens/ssv2_small/ssv2_small.yaml}
+export DATASET=${DATASET:-Ssv2}
+export EXP_NAME=${EXP_NAME:-ssv2small_baseline_5way_1shot}
 
 # Configure HTTP proxy necessary for HPC internet connection
 export HTTP_PROXY=http://proxy.utwente.nl:3128
@@ -42,7 +42,7 @@ export OUTPUT_DIR=./results/$CONFIG_TO_USE/$EXP_NAME
 mkdir -p $OUTPUT_DIR
 
 export NUM_GPUS=1
-export NUM_WORKERS=32
+export NUM_WORKERS=16
 export MASTER_PORT=$(shuf -i 10000-60000 -n 1) 
 export N_WAY=5
 export K_SHOT=1

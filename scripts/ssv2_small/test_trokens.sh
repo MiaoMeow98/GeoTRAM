@@ -17,9 +17,9 @@ nvidia-smi
 cd /home/s3758869/trokens-depth
 
 # config, dataset, exp
-export CONFIG_TO_USE=configs/trokens/ssv2_small/fusion_ablation/cross_attention.yaml
+export CONFIG_TO_USE=configs/trokens/ssv2_small/fusion_ablation/cross_attention/spatial/cross_attention.yaml
 export DATASET=Ssv2
-export EXP_NAME=ssv2small_cross_fusion_5way_1shot
+export EXP_NAME=ssv2small_spatial_cross_attention_5way_1shot
 
 # Configure HTTP proxy necessary for HPC internet connection
 export HTTP_PROXY=http://proxy.utwente.nl:3128
