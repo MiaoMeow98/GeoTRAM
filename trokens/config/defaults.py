@@ -333,7 +333,7 @@ _C.MF.RANDOM_POINTS = False
 # Fusion options
 # -----------------------------------------------------------------------------
 _C.MODEL.FUSION = CfgNode()
-_C.MODEL.FUSION.TYPE = "add"  # 'concat', 'add', 'cross_fusion'
+_C.MODEL.FUSION.TYPE = "add"  # 'concat', 'add', 'cross_fusion', 'self_cross_attention', 'self_attention'
 _C.MODEL.FUSION.OUTPUT_DIM = None # if none, determined by fusion type  
 _C.MODEL.FUSION.SELF_ATTENTION_NUM_HEADS = 4
 _C.MODEL.FUSION.SELF_ATTENTION_DROPOUT_RATE = 0.0
@@ -346,6 +346,8 @@ _C.MODEL.FUSION.CROSS_ATTENTION_USE_FFN = False
 _C.MODEL.FUSION.CROSS_ATTENTION_ALONG_DIM = "spatial"
 _C.MODEL.FUSION.GATED_FUSION_HIDDEN_DIM = 128
 _C.MODEL.FUSION.GATED_FUSION_OUTPUT_DIM = 768
+_C.MODEL.FUSION.FINAL_FUSION_TYPE = 'concat' # 'concat' or 'gated_softmax_fusion'
+_C.MODEL.FUSION.SELF_CROSS_ATTENTION_USE_FFN = False
 
 # -----------------------------------------------------------------------------
 # Data options

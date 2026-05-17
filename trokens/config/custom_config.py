@@ -92,6 +92,8 @@ def add_custom_config(cfg):
     cfg.MODEL.FUSION.CROSS_ATTENTION_ALONG_DIM = "spatial"
     cfg.MODEL.FUSION.GATED_FUSION_HIDDEN_DIM = 128
     cfg.MODEL.FUSION.GATED_FUSION_OUTPUT_DIM = 768
+    cfg.MODEL.FUSION.FINAL_FUSION_TYPE = 'concat'
+    cfg.MODEL.FUSION.SELF_CROSS_ATTENTION_USE_FFN = False
     
     
     return cfg
