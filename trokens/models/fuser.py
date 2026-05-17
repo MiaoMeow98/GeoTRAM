@@ -461,6 +461,13 @@ class FusionModule(nn.Module):
                 hod_attended, 
                 cross_attended
             )
+        else:
+            return self._concat_fusion(
+                semantic_attended, 
+                depth_attended, 
+                hod_attended, 
+                cross_attended
+            )
 
     def _run_cross_attention_pass(self, features, transformers, along_dim, b, t, p):
         if along_dim == "spatial":
