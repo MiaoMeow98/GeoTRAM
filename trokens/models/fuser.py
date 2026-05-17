@@ -89,13 +89,17 @@ class FusionModule(nn.Module):
         elif fusion_type == 'add':
             self.output_dim = semantic_feat_dim
         elif fusion_type == 'self_attention':
-            self.output_dim = semantic_feat_dim
-            if use_depth: 
-                self.output_dim += depth_emb_dim
-            if use_hod_motion_module:
-                self.output_dim += hod_motion_feat_dim
-            if use_cross_motion_module:
-                self.output_dim += cross_motion_feat_dim
+            if final_fusion_type == 'concat' or final_fusion_type is None:
+                self.output_dim = semantic_feat_dim
+                if use_depth: 
+                    self.output_dim += depth_emb_dim
+                if use_hod_motion_module:
+                    self.output_dim += hod_motion_feat_dim
+                if use_cross_motion_module:
+                    self.output_dim += cross_motion_feat_dim
+            elif final_fusion_type == 'gated_softmax_fusion':
+                self._init_gated_softmax_fusion(semantic_feat_dim, depth_emb_dim, hod_motion_feat_dim, cross_motion_feat_dim, gated_fusion_hidden_dim, gated_fusion_output_dim)
+                self.output_dim = gated_fusion_output_dim
             self._init_self_attention(
                 semantic_feat_dim=semantic_feat_dim,
                 depth_emb_dim=depth_emb_dim,
@@ -443,12 +447,20 @@ class FusionModule(nn.Module):
         if return_per_modality:
             return fused, list(features.keys())
         
-        return self._concat_fusion(
-            semantic_attended, 
-            depth_attended, 
-            hod_attended, 
-            cross_attended
-        )
+        if self.final_fusion_type == 'concat' or self.final_fusion_type is None:
+            return self._concat_fusion(
+                semantic_attended, 
+                depth_attended, 
+                hod_attended, 
+                cross_attended
+            )
+        elif self.final_fusion_type == 'gated_softmax_fusion':
+            return self._gated_softmax_fusion(
+                semantic_attended, 
+                depth_attended, 
+                hod_attended, 
+                cross_attended
+            )
 
     def _run_cross_attention_pass(self, features, transformers, along_dim, b, t, p):
         if along_dim == "spatial":
