@@ -115,7 +115,7 @@ class FusionModule(nn.Module):
         elif fusion_type == 'cross_attention':
             self.output_dim = semantic_feat_dim
             if use_depth: 
-                self.output_dim += depth_emb_dim
+                self.output_dim += semantic_feat_dim  # since depth is projected to semantic dim for attention, we use semantic_feat_dim here to calculate output dim after concat
             if use_hod_motion_module:
                 self.output_dim += hod_motion_feat_dim
             if use_cross_motion_module:
@@ -128,7 +128,7 @@ class FusionModule(nn.Module):
             )
             self._init_attention_transformer(
                 semantic_feat_out_emb=semantic_feat_dim,
-                depth_feat_out_emb=depth_emb_dim,
+                depth_feat_out_emb=semantic_feat_dim,  # project depth to semantic dim for attention
                 hod_motion_emb=hod_motion_feat_dim,
                 cross_motion_emb=cross_motion_feat_dim,
                 cross_attention_num_heads=cross_attention_num_heads,
@@ -147,7 +147,7 @@ class FusionModule(nn.Module):
             )
             self._init_attention_transformer(
                 semantic_feat_out_emb=semantic_feat_dim,
-                depth_feat_out_emb=depth_emb_dim,
+                depth_feat_out_emb=semantic_feat_dim,  # project depth to semantic dim for attention
                 hod_motion_emb=hod_motion_feat_dim,
                 cross_motion_emb=cross_motion_feat_dim,
                 cross_attention_num_heads=cross_attention_num_heads,
@@ -155,19 +155,19 @@ class FusionModule(nn.Module):
                 cross_attention_use_ffn = cross_attention_use_ffn,
                 cross_attention_along_dim = cross_attention_along_dim,
             )
-            self._init_gated_softmax_fusion(semantic_feat_dim, depth_emb_dim, hod_motion_feat_dim, cross_motion_feat_dim, gated_fusion_hidden_dim, gated_fusion_output_dim)
+            self._init_gated_softmax_fusion(semantic_feat_dim, semantic_feat_dim, hod_motion_feat_dim, cross_motion_feat_dim, gated_fusion_hidden_dim, gated_fusion_output_dim)
             self.output_dim = gated_fusion_output_dim
         elif fusion_type == 'self_cross_attention':
             if self.final_fusion_type == 'concat' or self.final_fusion_type is None:
                 self.output_dim = semantic_feat_dim
                 if use_depth: 
-                    self.output_dim += depth_emb_dim
+                    self.output_dim += semantic_feat_dim  # since depth is projected to semantic dim for attention, we use semantic_feat_dim here to calculate output dim after concat
                 if use_hod_motion_module:
                     self.output_dim += hod_motion_feat_dim
                 if use_cross_motion_module:
                     self.output_dim += cross_motion_feat_dim
             elif self.final_fusion_type == 'gated_softmax_fusion':
-                self._init_gated_softmax_fusion(semantic_feat_dim, depth_emb_dim, hod_motion_feat_dim, cross_motion_feat_dim, gated_fusion_hidden_dim, gated_fusion_output_dim)
+                self._init_gated_softmax_fusion(semantic_feat_dim, semantic_feat_dim, hod_motion_feat_dim, cross_motion_feat_dim, gated_fusion_hidden_dim, gated_fusion_output_dim)
                 self.output_dim = gated_fusion_output_dim
 
             self.depth_to_semantic = (
