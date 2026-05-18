@@ -104,7 +104,7 @@ MODEL:
     SELF_ATTENTION_DROPOUT_RATE: 0.0
     SELF_ATTENTION_USE_POS_ENCODING: True
     SELF_ATTENTION_POS_ENCODING_TYPE: fixed # 'fixed' or 'learned'
-    # Cross-Attention parameters - TEMPORAL ONLY
+    # Cross-Attention parameters - both temporal and spatial
     CROSS_ATTENTION_NUM_HEADS: 4
     CROSS_ATTENTION_NUM_LAYERS: 2
     CROSS_ATTENTION_USE_FFN: False

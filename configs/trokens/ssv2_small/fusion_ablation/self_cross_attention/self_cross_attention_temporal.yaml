@@ -23,12 +23,12 @@ POINT_INFO:
   GRID_SIZE: 16
   POINT_DIM : 3 # 2 for 2d, 3 for 3d
   HOD_ORIENTATION_HIST_TYPE:  '3d_interplane' # '2d' or for 3d : '3d_interplane', '3d_spherical', '3d_spatio_temporal'
-
+  
 TRAIN:
   ENABLE: True
   DATASET: Ssv2
-  BATCH_SIZE: 32
-  GRAD_ACCUM_STEPS: 8
+  BATCH_SIZE: 2
+  GRAD_ACCUM_STEPS: 16
   EVAL_PERIOD: 5
   CHECKPOINT_PERIOD: 1
   AUTO_RESUME: True
@@ -84,27 +84,33 @@ MODEL:
   VIT_TYPE: None
   RESNET_TYPE:
     None
-  USE_DEPTH: True
+  USE_DEPTH: True # Set to True to enable depth-feature fusion
   USE_PRECOMPUTED_DEPTH: False
   DEPTH:
-    MODEL : "dpt"
-    ENCODER: "vitb"
-    INPUT_SIZE: 518
-    MAX_RES: 1280
-    FP32: False
-    IS_METRICS: False
+    MODEL : "dpt" # 'dpt' or 'video_depth_anything'
+    ENCODER: "vitb" # "vits", "vitb", "vitl"
+    INPUT_SIZE: 518 # Input resolution 
+    MAX_RES: 1280 # Maximum resolution
+    FP32: False  # Use FP32 precision (default: FP16 for memory efficiency)
+    IS_METRICS: False # Use metric depth variant
   DEPTH_EMBEDDER:
-    INPUT_DEPTH_MAP_DIM: 256
-    OUTPUT_DEPTH_EMBED_DIM: 64
+    INPUT_DEPTH_MAP_DIM: 256 # P*P
+    OUTPUT_DEPTH_EMBED_DIM: 768 # depth_embed_dim, for additive fusion we will project this embedding to dino_dim to match dimension
   FUSION:
-    TYPE: gated_cross_attention
-    OUTPUT_DIM: None
-    CROSS_ATTENTION_NUM_HEADS : 4
-    CROSS_ATTENTION_NUM_LAYERS : 1
-    CROSS_ATTENTION_USE_FFN: True
-    CROSS_ATTENTION_ALONG_DIM: both
-    GATED_FUSION_HIDDEN_DIM: 512
-    GATED_FUSION_OUTPUT_DIM: 768
+    TYPE: self_cross_attention  # 'concat', 'add'
+    OUTPUT_DIM: None # if none, determined by fusion type
+    SELF_ATTENTION_NUM_HEADS : 4
+    SELF_ATTENTION_USE_FFN: False
+    SELF_ATTENTION_DROPOUT_RATE: 0.0
+    SELF_ATTENTION_USE_POS_ENCODING: True
+    SELF_ATTENTION_POS_ENCODING_TYPE: fixed # 'fixed' or 'learned'
+    # Cross-Attention parameters - TEMPORAL ONLY
+    CROSS_ATTENTION_NUM_HEADS: 4
+    CROSS_ATTENTION_NUM_LAYERS: 2
+    CROSS_ATTENTION_USE_FFN: False
+    CROSS_ATTENTION_ALONG_DIM: temporal 
+    FINAL_FUSION_TYPE: concat # 'concat' or 'add'
+    SELF_CROSS_ATTENTION_USE_FFN: False
 TEST:
   ENABLE: True
   DATASET: Ssv2
@@ -112,3 +118,4 @@ TEST:
 DATA_LOADER:
   NUM_WORKERS: 4
   PIN_MEMORY: True
+
