@@ -31,7 +31,7 @@ class LearnedPositionalEncoding(nn.Module):
     def __init__(self, max_position_embeddings, embedding_dim, seq_length):
         super(LearnedPositionalEncoding, self).__init__()
         self.pe = nn.Embedding(max_position_embeddings, embedding_dim)
-        self.seq_length = seq_length
+        self.max_position_embeddings = max_position_embeddings
 
         self.register_buffer(
             "position_ids",
@@ -39,8 +39,13 @@ class LearnedPositionalEncoding(nn.Module):
         )
 
     def forward(self, x, position_ids=None):
+        # Get actual sequence length from input x
+        seq_length = x.size(1)  # x shape: [B, seq_len, D]
+        
         if position_ids is None:
-            position_ids = self.position_ids[:, : self.seq_length]
+            # Use actual sequence length, capped by max_position_embeddings
+            actual_seq_length = min(seq_length, self.max_position_embeddings)
+            position_ids = self.position_ids[:, :actual_seq_length]
 
         position_embeddings = self.pe(position_ids)
         return x + position_embeddings
