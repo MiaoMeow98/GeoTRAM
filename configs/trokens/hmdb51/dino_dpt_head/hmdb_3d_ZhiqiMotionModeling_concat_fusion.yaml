@@ -93,6 +93,7 @@ MODEL:
   FUSION:
     TYPE: concat  # 'concat', 'add'
     OUTPUT_DIM: None # if none, determined by fusion type
+  # ==========================================================================================================================================================================
   MOTION_MODULE:
     USE_INNER_MOTION_MODULE: True
     USE_CROSS_MOTION_MODULE: True
@@ -104,6 +105,7 @@ MODEL:
     K_NEIGHBORS: 8
     DROPOUT: 0.1
     SMOOTH_Z: True
+  # ==========================================================================================================================================================================
 TEST:
   ENABLE: True
   DATASET: HMDB51
