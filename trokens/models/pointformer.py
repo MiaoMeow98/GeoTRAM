@@ -98,7 +98,7 @@ class Pointformer(nn.Module):
             self.point_grid_size = int(self.num_patches ** 0.5)
 
         # fusion module logic
-        if (cfg.MODEL.MOTION_MODULE.USE_INNER_MOTION_MODULE
+        if (cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE
             and self.inner_module_type == "hod"):
             if cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
                 feat_dim = _get_hod_base_dim(cfg) * 7
@@ -112,7 +112,7 @@ class Pointformer(nn.Module):
             semantic_feat_dim = self.dino_feat_size,
             use_depth = cfg.MODEL.USE_DEPTH,
             depth_emb_dim= cfg.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM,
-            use_hod_motion_module= cfg.MODEL.MOTION_MODULE.USE_INNER_MOTION_MODULE,
+            use_hod_motion_module= cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE,
             hod_motion_feat_dim= self.embed_dim,
             use_cross_motion_module= cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE,
             cross_motion_feat_dim= self.embed_dim,
@@ -156,7 +156,7 @@ class Pointformer(nn.Module):
         if self.cfg.MODEL.APPEARANCE_MODULE_DISABLE:
             assert (
             self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE or
-            self.cfg.MODEL.MOTION_MODULE.USE_INNER_MOTION_MODULE), "One motion module must be enabled"
+            self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE), "One motion module must be enabled"
 
         # MLP head
         if self.use_mlp:
@@ -302,7 +302,7 @@ class Pointformer(nn.Module):
             else:
                 raise ValueError(f"Unsupported inter trajectory module type: {self.inter_module_type}")
 
-        if cfg.MODEL.MOTION_MODULE.USE_INNER_MOTION_MODULE:
+        if cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
             if self.inner_module_type == "hod":
                 if cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
                     #TODO(pulkit): make this dynamic
@@ -731,7 +731,7 @@ class Pointformer(nn.Module):
             metadata['depth_features'] = depth_features
 
             # Recompute 3D HOD with actual depth (replaces dataset placeholder)
-            if (self.cfg.MODEL.MOTION_MODULE.USE_INNER_MOTION_MODULE
+            if (self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE
                 and self.inner_module_type == "hod"):
                 preserve_temporal = (self.cfg.POINT_INFO.HOD.PRESERVE_TEMPORAL or
                                      self.cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID)
@@ -775,7 +775,7 @@ class Pointformer(nn.Module):
                     [metadata['pred_tracks'].float(), zeros], dim=-1
                 )
 
-        if self.cfg.MODEL.MOTION_MODULE.USE_INNER_MOTION_MODULE:
+        if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
             if self.inner_module_type == "hod":
                 hod_motion_feat = self.hod_motion_module(metadata['hod_feat'].float())
             else:
@@ -814,7 +814,7 @@ class Pointformer(nn.Module):
         sampled_feat = self.fusion_module(
             semantic_feat=sampled_feat,
             depth_feat=sampled_depth_feat if self.cfg.MODEL.USE_DEPTH else None,
-            hod_motion_feat=hod_motion_feat if self.cfg.MODEL.MOTION_MODULE.USE_INNER_MOTION_MODULE else None,
+            hod_motion_feat=hod_motion_feat if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE else None,
             cross_motion_feat=cross_motion_feat if self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE else None,
         )
         
