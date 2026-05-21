@@ -56,7 +56,7 @@ def add_custom_config(cfg):
 
     # motion module config
     cfg.MODEL.MOTION_MODULE = CfgNode()
-    cfg.MODEL.MOTION_MODULE.USE_INNER_MOTION_MODULE = False
+    cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE = False
     cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE = False
     cfg.MODEL.MOTION_MODULE.INNER_MODULE_TYPE = "hod"
     cfg.MODEL.MOTION_MODULE.INTER_MODULE_TYPE = "legacy_cross"
