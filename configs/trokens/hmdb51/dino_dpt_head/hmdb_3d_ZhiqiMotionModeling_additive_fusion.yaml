@@ -94,8 +94,6 @@ MODEL:
     OUTPUT_DIM: None # if none, determined by fusion type
   # ==========================================================================================================================================================================
   MOTION_MODULE:
-    USE_INNER_MOTION_MODULE: True
-    USE_CROSS_MOTION_MODULE: True
     INNER_MODULE_TYPE: depth_state_tcn # Now is changed to new motion modeling method, or choose original inner motion replacing with "hod"
     INTER_MODULE_TYPE: depth_relation # Now is changed to new motion modeling method, or choose original inter motion replacing with "legacy_cross"
     INNER_HIDDEN_DIM: 128
