@@ -774,7 +774,6 @@ class Pointformer(nn.Module):
                 point_coords_for_motion = torch.cat(
                     [metadata['pred_tracks'].float(), zeros], dim=-1
                 )
-
         if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
             if self.inner_module_type == "hod":
                 hod_motion_feat = self.hod_motion_module(metadata['hod_feat'].float())
@@ -791,8 +790,25 @@ class Pointformer(nn.Module):
                     metadata['pred_visibility']
                     )
             elif self.inter_module_type == "legacy_cross" and self.cfg.POINT_INFO.POINT_DIM == 3:
+                # Keep legacy_cross 3D behavior aligned with trokens-depth:
+                # use raw depth_features for z (without remapping to [-1, 1]).
+                depth_features_for_legacy = depth_features
+                if depth_features_for_legacy is None:
+                    depth_features_for_legacy = self._resolve_point_depth_features(
+                        metadata,
+                        depth_maps,
+                        x.device,
+                    )
+                if depth_features_for_legacy is None:
+                    raise ValueError(
+                        "POINT_DIM=3 requires depth_features in metadata or depth_maps in metadata "
+                        "when using legacy_cross motion."
+                    )
+                point_coords_for_legacy_cross = torch.cat(
+                    [metadata['pred_tracks'].float(), depth_features_for_legacy.float()], dim=-1
+                )
                 cross_motion_feat = self.cross_motion_module(
-                    point_coords_for_motion, metadata['pred_visibility'])
+                    point_coords_for_legacy_cross, metadata['pred_visibility'])
             else:
                 node_feat = hod_motion_feat if torch.is_tensor(hod_motion_feat) else None
                 cross_motion_feat = self.cross_motion_module(
