@@ -239,41 +239,38 @@ class DepthWrapper:
         # self._disparity_to_depth can be applied to each video in the batch
         depth_tensor = self._disparity_to_depth(disparity_tensor) if disparity_to_depth else disparity_tensor
         return depth_tensor, actual_fps
-    
+
     def get_dino_depth(self, hidden_states_for_dpt, cls_token, target_size=(224, 224)):
         expected_patch_tokens = (224 // 14) ** 2  # 256
-
-        # Slice to patch tokens only
-        hidden_states_for_dpt = [
-            h[:, -expected_patch_tokens:, :] for h in hidden_states_for_dpt
-        ]
-
-        # Prepend CLS token — DPT neck expects it at position 0
-        hidden_states_for_dpt = [
-            torch.cat([cls_token, h], dim=1) for h in hidden_states_for_dpt
-        ]
-
+        chunk_size = self.max_videos_per_forward or 8
+        batch = hidden_states_for_dpt[0].shape[0]
         patch_h = patch_w = 16
-        neck_out = self.depth_neck(hidden_states_for_dpt, patch_h, patch_w)
-        batch = neck_out[0].shape[0]
-
         depth_maps = []
-        chunk_size = 8
-        for i in range(0, batch, chunk_size):
-            # Slice each element in the list
-            chunk = [h[i:i+chunk_size] for h in neck_out]
-            depth_chunk = self.depth_head(chunk)
-            if isinstance(depth_chunk, list):
-                depth_chunk = depth_chunk[0]
-            depth_chunk = F.interpolate(
-                depth_chunk.unsqueeze(1),
-                size=target_size,
-                mode='bilinear',
-                align_corners=False
-            ).squeeze(1)
-            depth_maps.append(depth_chunk)
 
-        depth_maps = torch.cat(depth_maps, dim=0)  # [B*T, H, W]
+        with torch.no_grad():
+            for i in range(0, batch, chunk_size):
+                hidden_states_chunk = [
+                    h[i:i + chunk_size, -expected_patch_tokens:, :].detach()
+                    for h in hidden_states_for_dpt
+                ]
+                cls_chunk = cls_token[i:i + chunk_size].detach()
+                hidden_states_chunk = [
+                    torch.cat([cls_chunk, h], dim=1) for h in hidden_states_chunk
+                ]
+
+                neck_out = self.depth_neck(hidden_states_chunk, patch_h, patch_w)
+                depth_chunk = self.depth_head(neck_out)
+                if isinstance(depth_chunk, list):
+                    depth_chunk = depth_chunk[0]
+                depth_chunk = F.interpolate(
+                    depth_chunk.unsqueeze(1),
+                    size=target_size,
+                    mode='bilinear',
+                    align_corners=False
+                ).squeeze(1)
+                depth_maps.append(depth_chunk)
+
+        depth_maps = torch.cat(depth_maps, dim=0).detach()  # [B*T, H, W]
 
         return depth_maps
 
