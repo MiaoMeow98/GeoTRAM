@@ -26,6 +26,12 @@ from trokens.utils.multigrid import MultigridSchedule
 warnings.filterwarnings('ignore')
 
 
+def build_grad_scaler(enabled):
+    """Create a CUDA GradScaler compatible with old and new PyTorch AMP APIs."""
+    if hasattr(torch.amp, "GradScaler"):
+        return torch.amp.GradScaler("cuda", enabled=enabled)
+    return torch.cuda.amp.GradScaler(enabled=enabled)
+
 def wandb_init_dict(cfg_node):
     """Convert a config node to dictionary.
     """
