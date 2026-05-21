@@ -1,10 +1,10 @@
 #!/bin/bash
 #SBATCH --job-name=hmdb_trokens_train_3d_interplane_3shot_self_attention_w_fpe_w_ffn
-#SBATCH --gres=gpu:1
+#SBATCH --gres=gpu:lovelace:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=32G
 #SBATCH --time=120:00:00
-#SBATCH --constraint="a40|a100|l40|l40s|h200nvl|rtx6000pro"
+#SBATCH --mail-type=END,FAIL
 #SBATCH --output=/home/s3544648/mml/trokens-depth/scripts/slurm_outputs/hmdb_trokens_train_3d_interplane_3shot__self_attention_w_fpe_w_ffn_%j.out
 #SBATCH --partition=main,students
 
