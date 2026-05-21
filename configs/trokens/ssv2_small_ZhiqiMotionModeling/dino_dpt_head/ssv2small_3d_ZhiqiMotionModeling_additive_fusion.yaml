@@ -95,8 +95,8 @@ MODEL:
   MOTION_MODULE:
     USE_HOD_MOTION_MODULE: True
     USE_CROSS_MOTION_MODULE: True
-    INNER_MODULE_TYPE: depth_state_tcn
-    INTER_MODULE_TYPE: depth_relation
+    INNER_MODULE_TYPE: depth_state_tcn # Now is changed to new motion modeling method, or choose original inner motion replacing with "hod"
+    INTER_MODULE_TYPE: depth_relation # Now is changed to new motion modeling method, or choose original inter motion replacing with "legacy_cross"
     INNER_HIDDEN_DIM: 128
     INTER_HIDDEN_DIM: 128
     INNER_KERNEL_SIZE: 3
