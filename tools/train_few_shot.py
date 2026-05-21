@@ -536,7 +536,7 @@ def train_few_shot(cfg, args, wandb_run=None):
     # Construct the optimizer.
     optimizer = optim.construct_optimizer(model, cfg)
     # Create a GradScaler for mixed precision training
-    scaler = torch.amp.GradScaler('cuda', enabled=cfg.TRAIN.MIXED_PRECISION)
+    scaler = build_grad_scaler(cfg.TRAIN.MIXED_PRECISION)
 
     # Load a checkpoint to resume training if applicable.
     # start_epoch = cu.load_train_checkpoint(
