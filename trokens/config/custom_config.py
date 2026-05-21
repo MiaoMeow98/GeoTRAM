@@ -80,7 +80,7 @@ def add_custom_config(cfg):
     cfg.MODEL.DEPTH.FOCAL_LENGTH_Y = None
     cfg.MODEL.DEPTH.CHECKPOINT_PATH = './vda_repo/checkpoints'
     cfg.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
-    cfg.MODEL.DEPTH.MAX_VIDEOS_PER_FORWARD = None
+    cfg.MODEL.DEPTH.MAX_VIDEOS_PER_FORWARD = 2
     
     cfg.MODEL.DEPTH_EMBEDDER = CfgNode()
     cfg.MODEL.DEPTH_EMBEDDER.INPUT_DEPTH_MAP_DIM = 256 # cfg.MF.PATCH_SIZE ** 2
