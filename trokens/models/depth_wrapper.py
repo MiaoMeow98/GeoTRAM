@@ -42,25 +42,21 @@ class DepthWrapper:
     def __init__(self, config_dict):
         self.model_name = config_dict.get("MODEL", "video_depth_anything")
         self.device = config_dict.get("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
+        self.max_videos_per_forward = config_dict.get("MAX_VIDEOS_PER_FORWARD", None)
         logger.info(f"Initializing DepthWrapper with model: {self.model_name} on device: {self.device}")
         if self.model_name == "dpt":
-            checkpoint_path = config_dict.get("CHECKPOINT_PATH", None)
-            hf_model_id = config_dict.get("HF_MODEL_ID", "facebook/dpt-dinov2-base-nyu")
-            hf_local_files_only = config_dict.get("HF_LOCAL_FILES_ONLY", True)
-            pretrained_source = (
-                checkpoint_path
-                if checkpoint_path and os.path.exists(checkpoint_path)
-                else hf_model_id
-            )
             dpt_model = DPTForDepthEstimation.from_pretrained(
-                pretrained_source,
-                local_files_only=hf_local_files_only,
-            )
+                "facebook/dpt-dinov2-base-nyu"
+            ) #For now this is hard coded. We have to make it configurable to work with different models. 
             self.depth_neck = dpt_model.neck
             self.depth_head = dpt_model.head
             self.depth_neck.to(self.device)
             self.depth_head.to(self.device) 
+            self.depth_neck.eval()
             self.depth_head.eval()
+            for module in (self.depth_neck, self.depth_head):
+                for param in module.parameters():
+                    param.requires_grad = False
         else:
             self.encoder = config_dict.get("ENCODER", "vitl")
             self.input_size = config_dict.get("INPUT_SIZE", 518)
@@ -71,7 +67,6 @@ class DepthWrapper:
             self.focal_length_y = config_dict.get("FOCAL_LENGTH_Y", 470.4)
             self.checkpoint_path = config_dict.get("CHECKPOINT_PATH", None)
             self.feat_extract_mode = config_dict.get("FEAT_EXTRACT_MODE", "nearest")
-            self.max_videos_per_forward = config_dict.get("MAX_VIDEOS_PER_FORWARD", None)
             self._initialize_model()
 
     def _initialize_model(self):
@@ -239,7 +234,7 @@ class DepthWrapper:
         # self._disparity_to_depth can be applied to each video in the batch
         depth_tensor = self._disparity_to_depth(disparity_tensor) if disparity_to_depth else disparity_tensor
         return depth_tensor, actual_fps
-
+    
     def get_dino_depth(self, hidden_states_for_dpt, cls_token, target_size=(224, 224)):
         expected_patch_tokens = (224 // 14) ** 2  # 256
         chunk_size = self.max_videos_per_forward or 8
