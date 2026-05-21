@@ -18,7 +18,8 @@ POINT_INFO:
   SAMPLING_TYPE: random
   NUM_POINTS_TO_SAMPLE: 256
   GRID_SIZE: 16
-  POINT_DIM: 3
+  POINT_DIM: 3 # # 2 for 2d, 3 for 3d
+  # HOD_ORIENTATION_HIST_TYPE:  '3d_interplane' # '2d' or for 3d : '3d_interplane', '3d_spherical', '3d_spatio_temporal'
 
 TRAIN:
   ENABLE: True
@@ -75,21 +76,22 @@ MODEL:
   VIT_TYPE: None
   RESNET_TYPE:
     None
-  USE_DEPTH: True
-  USE_PRECOMPUTED_DEPTH: False
+  USE_DEPTH: True # Set to True to enable depth-feature fusion
+  USE_PRECOMPUTED_DEPTH: False # Set to True to use precomputed depth features instead of on-the-fly depth estimation
   DEPTH:
-    MODEL: "dpt"
-    ENCODER: "vitb"
-    INPUT_SIZE: 518
-    MAX_RES: 1280
-    FP32: False
-    IS_METRICS: False
+    # choosing between DINO DPT head or VideoDepthAnything model configuration
+    MODEL: "dpt" #  'dpt' or 'video_depth_anything'
+    ENCODER: "vitb" # "vits", "vitb", "vitl"
+    INPUT_SIZE: 518 # Input resolution
+    MAX_RES: 1280 # Maximum resolution
+    FP32: False # Use FP32 precision (default: FP16 for memory efficiency)
+    IS_METRICS: False # Use metric depth variant
   DEPTH_EMBEDDER:
-    INPUT_DEPTH_MAP_DIM: 256
-    OUTPUT_DEPTH_EMBED_DIM: 32
+    INPUT_DEPTH_MAP_DIM: 256 # P*P
+    OUTPUT_DEPTH_EMBED_DIM: 32 # depth_embed_dim, for additive fusion we will project this embedding to dino_dim to match dimensions
   FUSION:
-    TYPE: add
-    OUTPUT_DIM: None
+    TYPE: add # 'concat', 'add'
+    OUTPUT_DIM: None # if none, determined by fusion type
   MOTION_MODULE:
     USE_INNER_MOTION_MODULE: True
     USE_CROSS_MOTION_MODULE: True
