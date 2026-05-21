@@ -376,7 +376,7 @@ class BaseDataset(torch.utils.data.Dataset):
         use_legacy_hod_feat = (
             self.cfg.POINT_INFO.HOD.GET_FEAT and
             (
-                not self.cfg.MODEL.MOTION_MODULE.USE_INNER_MOTION_MODULE
+                not self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE
                 or self.cfg.MODEL.MOTION_MODULE.INNER_MODULE_TYPE == 'hod'
             )
         )
