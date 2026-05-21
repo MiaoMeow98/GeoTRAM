@@ -8,7 +8,6 @@ from einops import rearrange
 # pylint: disable=redefined-builtin
 class LayerNorm(nn.LayerNorm):
     """Subclass torch's LayerNorm to handle fp16."""
-
     def forward(self, input: torch.Tensor):
         """Forward pass for LayerNorm"""
         orig_type = input.dtype
@@ -23,79 +22,63 @@ class QuickGELU(nn.Module):
         return x * torch.sigmoid(1.702 * x)
 
 
-def _masked_diff(x, visibility_mask):
-    """Finite difference with visibility-aware masking."""
-    if x.shape[1] <= 1:
-        return torch.zeros_like(x)
-
-    diff = x[:, 1:] - x[:, :-1]
-    valid = (visibility_mask[:, 1:] * visibility_mask[:, :-1]).unsqueeze(-1).to(diff.dtype)
-    diff = diff * valid
-    zero_pad = torch.zeros_like(diff[:, :1])
-    return torch.cat([zero_pad, diff], dim=1)
-
-
-def _temporal_smooth(x, kernel_size=3):
-    """Apply lightweight temporal smoothing along the frame dimension."""
-    if kernel_size <= 1 or x.shape[1] <= 1:
-        return x
-
-    batch_size, temporal_len, num_points, channels = x.shape
-    x = rearrange(x, 'b t n c -> (b n c) 1 t')
-    x = F.avg_pool1d(x, kernel_size=kernel_size, stride=1, padding=kernel_size // 2)
-    x = rearrange(x, '(b n c) 1 t -> b t n c', b=batch_size, n=num_points, c=channels)
-    return x
-
-
 def cross_patch_motion_v1_allneighbors(point_trajs_gt_coord, point_trajs_visibility_mask):
     """
     Computes cross-patch motion features for each spatio-temporal tokens.
+
+    Args:
+        point_trajs_gt_coord: Tensor of shape (B, M, T, 2) -> M trajectories
+                                point coordinates, normalized between [-1, 1]
+        point_trajs_visibility_mask: Tensor of shape (B, M, T) -> 1, Point visibility
+
+    Returns:
+        cross_path_motion_feature: Tensor of shape (B, T, M, D), D = M*2 for all neighbors
+
     """
-    batch_size, num_points, temporal_len, point_dim = point_trajs_gt_coord.shape
+    batch_size, num_points, temporal_len, _ = point_trajs_gt_coord.shape
     assert point_trajs_visibility_mask.shape == (batch_size, num_points, temporal_len)
 
-    check_nan_all_dims = False
-    if check_nan_all_dims:
-        nan_indices = torch.isnan(point_trajs_gt_coord).any(dim=-1)  # NaN in any coordinate (x, y or z)
-    else:
-        nan_indices = torch.isnan(point_trajs_gt_coord)  # NaN in any coordinate (x, y or z)
+    # Find indices where NaNs occur in point_trajs_gt_coord
+    nan_indices = torch.isnan(point_trajs_gt_coord)
 
+    # Set NaN values in point_trajs_gt_coord to 0
     point_trajs_gt_coord = torch.nan_to_num(point_trajs_gt_coord, nan=0.0)
 
-    if check_nan_all_dims:
-        point_trajs_visibility_mask[nan_indices] = 0
-    else:
-        point_trajs_visibility_mask[nan_indices[..., 0]] = 0
+    # Set corresponding entries in point_trajs_visibility_mask to 0
+    # Only need to check one coordinate for NaN
+    point_trajs_visibility_mask[nan_indices[..., 0]] = 0
 
-    # (B, M, T, point_dim) -> (B, M, T, 1, point_dim)
-    tensor_centers = point_trajs_gt_coord.unsqueeze(3)
+    # (B, M, T, 2) -> (B, M, T, 1, 2)
+    tensor_centers = point_trajs_gt_coord.unsqueeze(3) # [1, 256, 8, 2] -> [1, 256, 8, 1, 2]
 
-    tensor_neighbors = point_trajs_gt_coord.permute(0, 2, 1, 3).unsqueeze(1)
 
-    # (B, M, T, M, point_dim)
-    distances_relative = tensor_centers - tensor_neighbors
+    tensor_neighbors = point_trajs_gt_coord.permute(0, 2, 1, 3).unsqueeze(1) # [1, 1, 8, 256, 2]
 
+    # (B, M, T, M, 2)
+    distances_relative = tensor_centers - tensor_neighbors # [1, 256, 8, 1, 2] - [1, 1, 8, 256, 2] -> [1, 256, 8, 256, 2]
+
+    # Create a visibility mask for each pair
     vis_mask_centers = point_trajs_visibility_mask.unsqueeze(3)
     vis_mask_neighbors = point_trajs_visibility_mask.permute(0, 2, 1).unsqueeze(1)
-    vis_mask_pair = vis_mask_centers * vis_mask_neighbors
+    vis_mask_pair = vis_mask_centers * vis_mask_neighbors # [1, 256, 8, 1] * [1, 1, 8, 256] -> [1, 256, 8, 256]
 
-    # (B, M, T, M, point_dim)
-    distances_relative = distances_relative * vis_mask_pair.unsqueeze(-1)
+    # Apply the mask to the relative distances
+    # (B, M, T, M, 2)
+    distances_relative = distances_relative * vis_mask_pair.unsqueeze(-1) # [1, 256, 8, 256, 2] * [1, 256, 8, 256, 1] -> [1, 256, 8, 256, 2]
 
-    # (B, M, T, M, point_dim) -> (B, M, T, D)
-    feature_dim = num_points * point_dim
+    # (B, M, T, M, 2) -> (B, M, T, D)
+    feature_dim = num_points * 2
     cross_path_motion_fea = distances_relative.reshape(batch_size, num_points,
-                                                        temporal_len, feature_dim)
+                                                        temporal_len, feature_dim) # [1, 256, 8, 512]
 
     return cross_path_motion_fea
 
 
 
 
-
-
-
-
+# ========================================================================================================
+#                            1. Legacy HoD and CrossMotion modules    
+# ========================================================================================================
 
 class CrossMotionModule(nn.Module):
     """Cross motion module"""
@@ -173,11 +156,72 @@ class CrossMotionModule(nn.Module):
         return motion_out_feas
 
 
+class HODMotionModule(nn.Module):
+    """HOD motion module"""
+    def __init__(
+        self,
+        out_feature_dim =768,
+        num_patches = 256,
+        in_feature_dim = 32,
+    ):
+        super().__init__()
+        self.num_patches = num_patches 
+
+        self.ln2 = LayerNorm(out_feature_dim)
+
+        self.fc2 =nn.Sequential(OrderedDict([
+            ("c_fc", nn.Linear(in_feature_dim, 4*out_feature_dim)),
+            ("gelu", QuickGELU()),
+            ("c_proj", nn.Linear(4*out_feature_dim, out_feature_dim))
+        ]))
+
+        print('verbose...HODMotionModule')
+
+
+    def forward(self, hod_feat):
+        '''
+        Args:
+        hod_feat: (B, M, T, C), C = num_bins
+        Returns:
+            (B, T, M, D)
+
+        '''
+      ########## self motion delta within a trajectory
+        hod_motion_feas = self.ln2(self.fc2(hod_feat)) #  # (B, M, T, D4)
+        motion_out_feas = hod_motion_feas.permute(0, 2, 1, 3)  # (B, T, M, D4)
+
+        return motion_out_feas
 
 
 
+# ========================================================================================================
+#                                        2.  ZhiqiMotionModelling     
+# ========================================================================================================
 
 
+def _masked_diff(x, visibility_mask):
+    """Finite difference with visibility-aware masking."""
+    if x.shape[1] <= 1:
+        return torch.zeros_like(x)
+    diff = x[:, 1:] - x[:, :-1]
+    valid = (visibility_mask[:, 1:] * visibility_mask[:, :-1]).unsqueeze(-1).to(diff.dtype)
+    diff = diff * valid
+    zero_pad = torch.zeros_like(diff[:, :1])
+    return torch.cat([zero_pad, diff], dim=1)
+
+
+def _temporal_smooth(x, kernel_size=3):
+    """Apply lightweight temporal smoothing along the frame dimension."""
+    if kernel_size <= 1 or x.shape[1] <= 1:
+        return x
+    batch_size, temporal_len, num_points, channels = x.shape
+    x = rearrange(x, 'b t n c -> (b n c) 1 t')
+    x = F.avg_pool1d(x, kernel_size=kernel_size, stride=1, padding=kernel_size // 2)
+    x = rearrange(x, '(b n c) 1 t -> b t n c', b=batch_size, n=num_points, c=channels)
+    return x
+
+
+# Inner motion modeling module
 class DepthAwareInnerMotionModule(nn.Module):
     """Depth-aware inner-trajectory encoding based on trajectory states."""
 
@@ -253,11 +297,7 @@ class DepthAwareInnerMotionModule(nn.Module):
 
 
 
-
-
-
-
-
+# Inter(cross) motion modeling module
 class DepthAwareInterMotionModule(nn.Module):
     """Depth-aware inter-trajectory relation encoding over local neighbors."""
 
@@ -383,39 +423,3 @@ class DepthAwareInterMotionModule(nn.Module):
 
 
 
-
-class HODMotionModule(nn.Module):
-    """HOD motion module"""
-    def __init__(
-        self,
-        out_feature_dim =768,
-        num_patches = 256,
-        in_feature_dim = 32,
-    ):
-        super().__init__()
-        self.num_patches = num_patches 
-
-        self.ln2 = LayerNorm(out_feature_dim)
-
-        self.fc2 =nn.Sequential(OrderedDict([
-            ("c_fc", nn.Linear(in_feature_dim, 4*out_feature_dim)),
-            ("gelu", QuickGELU()),
-            ("c_proj", nn.Linear(4*out_feature_dim, out_feature_dim))
-        ]))
-
-        print('verbose...HODMotionModule')
-
-
-    def forward(self, hod_feat):
-        '''
-        Args:
-        hod_feat: (B, M, T, C), C = num_bins
-        Returns:
-            (B, T, M, D)
-
-        '''
-      ########## self motion delta within a trajectory
-        hod_motion_feas = self.ln2(self.fc2(hod_feat)) #  # (B, M, T, D4)
-        motion_out_feas = hod_motion_feas.permute(0, 2, 1, 3)  # (B, T, M, D4)
-
-        return motion_out_feas
