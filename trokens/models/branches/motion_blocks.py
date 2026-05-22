@@ -27,51 +27,58 @@ def cross_patch_motion_v1_allneighbors(point_trajs_gt_coord, point_trajs_visibil
     Computes cross-patch motion features for each spatio-temporal tokens.
 
     Args:
-        point_trajs_gt_coord: Tensor of shape (B, M, T, 2) -> M trajectories
+        point_trajs_gt_coord: Tensor of shape (B, M, T, point_dim) -> M trajectories
                                 point coordinates, normalized between [-1, 1]
         point_trajs_visibility_mask: Tensor of shape (B, M, T) -> 1, Point visibility
 
     Returns:
-        cross_path_motion_feature: Tensor of shape (B, T, M, D), D = M*2 for all neighbors
+        cross_path_motion_feature: Tensor of shape (B, T, M, D), D = M*point_dim for all neighbors
 
     """
-    batch_size, num_points, temporal_len, _ = point_trajs_gt_coord.shape
+    batch_size, num_points, temporal_len, point_dim = point_trajs_gt_coord.shape
     assert point_trajs_visibility_mask.shape == (batch_size, num_points, temporal_len)
 
     # Find indices where NaNs occur in point_trajs_gt_coord
-    nan_indices = torch.isnan(point_trajs_gt_coord)
+    check_nan_all_dims = False
+    if check_nan_all_dims:
+        nan_indices = torch.isnan(point_trajs_gt_coord).any(dim=-1)  # NaN in any coordinate (x, y or z)
+    else:
+        nan_indices = torch.isnan(point_trajs_gt_coord)  # NaN in any coordinate (x, y or z)
 
     # Set NaN values in point_trajs_gt_coord to 0
     point_trajs_gt_coord = torch.nan_to_num(point_trajs_gt_coord, nan=0.0)
 
     # Set corresponding entries in point_trajs_visibility_mask to 0
     # Only need to check one coordinate for NaN
-    point_trajs_visibility_mask[nan_indices[..., 0]] = 0
+    if check_nan_all_dims:
+        point_trajs_visibility_mask[nan_indices] = 0
+    else:
+        point_trajs_visibility_mask[nan_indices[..., 0]] = 0
 
-    # (B, M, T, 2) -> (B, M, T, 1, 2)
-    tensor_centers = point_trajs_gt_coord.unsqueeze(3) # [1, 256, 8, 2] -> [1, 256, 8, 1, 2]
+    # (B, M, T, point_dim) -> (B, M, T, 1, point_dim)
+    tensor_centers = point_trajs_gt_coord.unsqueeze(3)
 
+    tensor_neighbors = point_trajs_gt_coord.permute(0, 2, 1, 3).unsqueeze(1)
 
-    tensor_neighbors = point_trajs_gt_coord.permute(0, 2, 1, 3).unsqueeze(1) # [1, 1, 8, 256, 2]
-
-    # (B, M, T, M, 2)
-    distances_relative = tensor_centers - tensor_neighbors # [1, 256, 8, 1, 2] - [1, 1, 8, 256, 2] -> [1, 256, 8, 256, 2]
+    # (B, M, T, M, point_dim)
+    distances_relative = tensor_centers - tensor_neighbors
 
     # Create a visibility mask for each pair
     vis_mask_centers = point_trajs_visibility_mask.unsqueeze(3)
     vis_mask_neighbors = point_trajs_visibility_mask.permute(0, 2, 1).unsqueeze(1)
-    vis_mask_pair = vis_mask_centers * vis_mask_neighbors # [1, 256, 8, 1] * [1, 1, 8, 256] -> [1, 256, 8, 256]
+    vis_mask_pair = vis_mask_centers * vis_mask_neighbors
 
     # Apply the mask to the relative distances
-    # (B, M, T, M, 2)
-    distances_relative = distances_relative * vis_mask_pair.unsqueeze(-1) # [1, 256, 8, 256, 2] * [1, 256, 8, 256, 1] -> [1, 256, 8, 256, 2]
+    # (B, M, T, M, point_dim)
+    distances_relative = distances_relative * vis_mask_pair.unsqueeze(-1)
 
-    # (B, M, T, M, 2) -> (B, M, T, D)
-    feature_dim = num_points * 2
+    # (B, M, T, M, point_dim) -> (B, M, T, D)
+    feature_dim = num_points * point_dim
     cross_path_motion_fea = distances_relative.reshape(batch_size, num_points,
-                                                        temporal_len, feature_dim) # [1, 256, 8, 512]
+                                                        temporal_len, feature_dim)
 
     return cross_path_motion_fea
+
 
 
 
