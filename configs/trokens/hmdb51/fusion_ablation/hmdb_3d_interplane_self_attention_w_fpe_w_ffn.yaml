@@ -77,7 +77,7 @@ MODEL:
   RESNET_TYPE:
     None
   USE_DEPTH: True # Set to True to enable depth-feature fusion
-  USE_PRECOMPUTED_DEPTH: True # Set to True to use precomputed depth features instead of on-the-fly depth estimation
+  USE_PRECOMPUTED_DEPTH: False # Set to True to use precomputed depth features instead of on-the-fly depth estimation
   DEPTH:
     # choosing between DINO DPT head or VideoDepthAnything model configuration
     MODEL : "dpt" # 'dpt' or 'video_depth_anything'
