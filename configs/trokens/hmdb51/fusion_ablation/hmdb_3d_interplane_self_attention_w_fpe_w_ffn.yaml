@@ -94,7 +94,6 @@ MODEL:
     OUTPUT_DIM: None # if none, determined by fusion type
     SELF_ATTENTION_NUM_HEADS : 4
     SELF_ATTENTION_USE_FFN: True
-    SELF_ATTENTION_ALONG_DIM: spatial
     SELF_ATTENTION_DROPOUT_RATE: 0.0
     SELF_ATTENTION_USE_POS_ENCODING: True
     SELF_ATTENTION_POS_ENCODING_TYPE: fixed # 'fixed' or 'learned'
