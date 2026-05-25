@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=hmdb_trokens_train_3d_interplane_1shot_self_attention_w_fpe_w_ffn
-#SBATCH --gres=gpu:lovelace:1
+#SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=32G
 #SBATCH --time=120:00:00
@@ -10,12 +10,12 @@
 
 set -euo pipefail
 
-# source /home/s3758869/miniconda3/etc/profile.d/conda.sh
-# conda activate trokens
+source /home/s3758869/miniconda3/etc/profile.d/conda.sh
+conda activate trokens
 
 nvidia-smi
 
-# cd /home/s3758869/trokens-depth
+cd /home/s3758869/trokens-depth
 
 # config, dataset, exp
 export CONFIG_TO_USE=configs/trokens/hmdb51/fusion_ablation/hmdb_3d_interplane_1shot_self_attention_w_fpe_w_ffn.yaml
@@ -27,6 +27,12 @@ export HTTP_PROXY=http://proxy.utwente.nl:3128
 export HTTPS_PROXY=http://proxy.utwente.nl:3128
 export http_proxy=http://proxy.utwente.nl:3128
 export https_proxy=http://proxy.utwente.nl:3128
+
+# Run W&B without requiring an API key on the compute node.
+export WANDB_MODE=offline
+export WANDB_SILENT=true
+export PYTORCH_ALLOC_CONF=expandable_segments:True
+
 
 # Path to store PyTorch models and weights
 export TORCH_HOME=../models

@@ -5,7 +5,7 @@
 #SBATCH --time=40:00:00
 #SBATCH --mem=40GB
 #SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/ssv2small_baseline_train_%j.out
-#SBATCH --partition=main,students
+#SBATCH --partition=main,dmb,students,main-gpu
 
 set -euo pipefail
 
@@ -45,7 +45,7 @@ export NUM_GPUS=1
 export NUM_WORKERS=16
 export MASTER_PORT=$(shuf -i 10000-60000 -n 1) 
 export N_WAY=5
-export K_SHOT=1
+export K_SHOT=${K_SHOT:-3}
 export TRAIN_QUERY_PER_CLASS=6
 export TEST_QUERY_PER_CLASS=1
 export NUM_POINTS_TO_SAMPLE=256
