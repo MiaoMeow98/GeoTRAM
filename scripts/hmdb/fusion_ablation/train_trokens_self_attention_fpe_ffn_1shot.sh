@@ -3,10 +3,10 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=32G
-#SBATCH --time=120:00:00
-#SBATCH --mail-type=END,FAIL
+#SBATCH --time=40:00:00
 #SBATCH --output=/home/s3544648/mml/trokens-depth/scripts/slurm_outputs/hmdb_trokens_train_3d_interplane_1shot__self_attention_w_fpe_w_ffn_%j.out
-#SBATCH --partition=main,students
+#SBATCH --partition=main,dmb,students,main-gpu
+#SBATCH --constraint="a40|a100|l40|l40s|h200nvl|rtx6000pro"
 
 set -euo pipefail
 

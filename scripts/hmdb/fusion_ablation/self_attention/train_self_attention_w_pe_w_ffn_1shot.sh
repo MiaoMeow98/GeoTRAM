@@ -6,7 +6,7 @@
 #SBATCH --time=40:00:00
 #SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/hmdb_self_attention_w_pe_w_ffn_1shot_%j.out
 #SBATCH --partition=main,dmb,students,main-gpu
-#SBATCH --constraint="rtx6000pro|h200nvl"
+#SBATCH --constraint="a40|a100|l40|l40s|h200nvl|rtx6000pro"
 
 set -euo pipefail
 
