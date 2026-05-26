@@ -5,7 +5,7 @@
 #SBATCH --mem=20G
 #SBATCH --time=4:00:00
 #SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/ssv2small_cross_fusion_test_%j.out
-#SBATCH --partition=main,students
+#SBATCH --partition=main,dmb,students,main-gpu
 
 set -euo pipefail
 
