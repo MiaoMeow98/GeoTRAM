@@ -14,5 +14,6 @@ export CONFIG_TO_USE=configs/trokens/hmdb51/motion_features/hmdb_3d_motion_fts_s
 export DATASET=HMDB51
 export EXP_NAME=hmdb_3d_motion_fts_sa_temporal_pe_both_fixed_w_ffn_5way_1shot
 export K_SHOT=1
+export LOG_PERIOD=10
 
 exec bash /home/s3758869/trokens-depth/scripts/hmdb/train_trokens.sh

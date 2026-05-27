@@ -14,5 +14,6 @@ export CONFIG_TO_USE=configs/trokens/ssv2_small/motion_features/ssv2small_3d_mot
 export DATASET=Ssv2
 export EXP_NAME=ssv2small_3d_motion_fts_sa_spatial_pe_spatial_fixed_w_ffn_5way_1shot
 export K_SHOT=1
+export LOG_PERIOD=10
 
 exec bash /home/s3758869/trokens-depth/scripts/ssv2_small/train_trokens.sh
