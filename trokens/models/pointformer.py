@@ -122,6 +122,8 @@ class Pointformer(nn.Module):
             self_attention_use_ffn=cfg.MODEL.FUSION.SELF_ATTENTION_USE_FFN,
             self_attention_use_pos_encoding=cfg.MODEL.FUSION.SELF_ATTENTION_USE_POS_ENCODING,
             self_attention_pos_encoding_type=cfg.MODEL.FUSION.SELF_ATTENTION_POS_ENCODING_TYPE,
+            self_attention_across_dim=cfg.MODEL.FUSION.SELF_ATTENTION_ACROSS_DIM,
+            self_attention_pos_encoding_across_dim=cfg.MODEL.FUSION.SELF_ATTENTION_POS_ENCODING_ACROSS_DIM,
             cross_attention_num_heads=cfg.MODEL.FUSION.CROSS_ATTENTION_NUM_HEADS,
             cross_attention_num_layers=cfg.MODEL.FUSION.CROSS_ATTENTION_NUM_LAYERS,
             cross_attention_use_ffn=cfg.MODEL.FUSION.CROSS_ATTENTION_USE_FFN,

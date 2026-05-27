@@ -5,9 +5,12 @@ from einops import rearrange
 import trokens.utils.logging as logging
 from trokens.models.fusion.attention import (
     SelfAttention, 
-    AxialAttention,
     CrossAttentionEncoderLayer,
     CrossAttentionTransformerEncoder
+)
+from trokens.models.fusion.positional_encoding import (
+    FixedPositionalEncoding,
+    LearnedPositionalEncoding,
 )
 
 logger = logging.get_logger(__name__)
@@ -46,6 +49,8 @@ class FusionModule(nn.Module):
         self_attention_use_ffn=False,
         self_attention_use_pos_encoding=False,
         self_attention_pos_encoding_type='fixed',  # 'fixed' or 'learned'
+        self_attention_across_dim = "spatial", # options "spatial", "temporal"
+        self_attention_pos_encoding_across_dim = "same", # options "same", "spatial", "temporal", "both"
         use_cross_motion_module=True,
         cross_motion_feat_dim=16,
         output_dim=None,
@@ -109,7 +114,9 @@ class FusionModule(nn.Module):
                 self_attention_use_ffn=self_attention_use_ffn,
                 self_attention_use_pos_encoding=self_attention_use_pos_encoding,
                 self_attention_pos_encoding_type=self_attention_pos_encoding_type,
-                self_attention_dropout_rate=self_attention_dropout_rate
+                self_attention_dropout_rate=self_attention_dropout_rate,
+                self_attention_across_dim=self_attention_across_dim,
+                self_attention_pos_encoding_across_dim=self_attention_pos_encoding_across_dim
             )
             
         elif fusion_type == 'cross_attention':
@@ -184,7 +191,9 @@ class FusionModule(nn.Module):
                 self_attention_use_ffn=False,  # Deliberately not using FFN in self-attention, since it's followed by cross-attention
                 self_attention_use_pos_encoding=self_attention_use_pos_encoding,
                 self_attention_pos_encoding_type=self_attention_pos_encoding_type,
-                self_attention_dropout_rate=self_attention_dropout_rate
+                self_attention_dropout_rate=self_attention_dropout_rate,
+                self_attention_across_dim=self_attention_across_dim,
+                self_attention_pos_encoding_across_dim=self_attention_pos_encoding_across_dim
             )
             self._init_attention_transformer(
                 semantic_feat_out_emb=semantic_feat_dim,
@@ -221,14 +230,27 @@ class FusionModule(nn.Module):
         elif self.fusion_type == 'self_cross_attention':
             return self._self_cross_attention(semantic_feat, depth_feat, hod_motion_feat, cross_motion_feat)
         
-    def _init_self_attention(self, semantic_feat_dim=768, depth_emb_dim=768, hod_motion_feat_dim=768, cross_motion_feat_dim=768, self_attention_num_heads=4, self_attention_use_ffn=False, self_attention_use_pos_encoding=False, self_attention_pos_encoding_type='fixed', self_attention_dropout_rate=0.1):
+    def _init_self_attention(self, semantic_feat_dim=768, depth_emb_dim=768, hod_motion_feat_dim=768, cross_motion_feat_dim=768, self_attention_num_heads=4, self_attention_use_ffn=False, self_attention_use_pos_encoding=False, self_attention_pos_encoding_type='fixed', self_attention_dropout_rate=0.1, self_attention_across_dim="spatial", self_attention_pos_encoding_across_dim="same"):
+        if self_attention_across_dim not in {"spatial", "temporal"}:
+            raise ValueError(
+                "self_attention_across_dim must be one of: 'spatial', 'temporal'"
+            )
+        if self_attention_pos_encoding_across_dim == "same":
+            self_attention_pos_encoding_across_dim = self_attention_across_dim
+        if self_attention_pos_encoding_across_dim not in {"spatial", "temporal", "both"}:
+            raise ValueError(
+                "self_attention_pos_encoding_across_dim must be one of: 'same', 'spatial', 'temporal', 'both'"
+            )
+        self.self_attention_across_dim = self_attention_across_dim
+        self.self_attention_use_pos_encoding = self_attention_use_pos_encoding
+        self.self_attention_pos_encoding_across_dim = self_attention_pos_encoding_across_dim
+
         self.semantic_attn = SelfAttention(
             dim=semantic_feat_dim,
             heads=self_attention_num_heads,
             dropout_rate=self_attention_dropout_rate,
             use_ffn=self_attention_use_ffn,
-            use_pos_encoding=self_attention_use_pos_encoding,
-            pos_encoding_type=self_attention_pos_encoding_type
+            use_pos_encoding=False,
         )
         
         self.depth_attn = SelfAttention(
@@ -236,8 +258,7 @@ class FusionModule(nn.Module):
             heads=self_attention_num_heads,
             dropout_rate=self_attention_dropout_rate,
             use_ffn=self_attention_use_ffn,
-            use_pos_encoding=self_attention_use_pos_encoding,
-            pos_encoding_type=self_attention_pos_encoding_type
+            use_pos_encoding=False,
         ) if self.use_depth else None
         
         self.hod_motion_attn = SelfAttention(
@@ -245,8 +266,7 @@ class FusionModule(nn.Module):
             heads=self_attention_num_heads,
             dropout_rate=self_attention_dropout_rate,
             use_ffn=self_attention_use_ffn,
-            use_pos_encoding=self_attention_use_pos_encoding,
-            pos_encoding_type=self_attention_pos_encoding_type
+            use_pos_encoding=False,
         ) if self.use_hod_motion_module else None
         
         self.cross_motion_attn = SelfAttention(
@@ -254,9 +274,44 @@ class FusionModule(nn.Module):
             heads=self_attention_num_heads,
             dropout_rate=self_attention_dropout_rate,
             use_ffn=self_attention_use_ffn,
-            use_pos_encoding=self_attention_use_pos_encoding,
-            pos_encoding_type=self_attention_pos_encoding_type
+            use_pos_encoding=False,
         ) if self.use_cross_motion_module else None
+
+        self.self_attention_pos_encodings = nn.ModuleDict()
+        if self_attention_use_pos_encoding:
+            self.self_attention_pos_encodings["semantic"] = self._get_positional_encoding(
+                semantic_feat_dim, self_attention_pos_encoding_type
+            )
+            if self.use_depth:
+                self.self_attention_pos_encodings["depth"] = self._get_positional_encoding(
+                    depth_emb_dim, self_attention_pos_encoding_type
+                )
+            if self.use_hod_motion_module:
+                self.self_attention_pos_encodings["hod_motion"] = self._get_positional_encoding(
+                    hod_motion_feat_dim, self_attention_pos_encoding_type
+                )
+            if self.use_cross_motion_module:
+                self.self_attention_pos_encodings["cross_motion"] = self._get_positional_encoding(
+                    cross_motion_feat_dim, self_attention_pos_encoding_type
+                )
+
+    def _get_positional_encoding(self, dim, pos_encoding_type):
+        if self.self_attention_pos_encoding_across_dim == "both":
+            axes = ("spatial", "temporal")
+        elif self.self_attention_pos_encoding_across_dim in ["spatial", "temporal"]:
+            axes = (self.self_attention_pos_encoding_across_dim,)
+
+        pos_enc = nn.ModuleDict()
+        for axis in axes:
+            if pos_encoding_type == "fixed":
+                pos_enc[axis] = FixedPositionalEncoding(dim, along_dim=axis)
+            elif pos_encoding_type == "learned":
+                pos_enc[axis] = LearnedPositionalEncoding(
+                    max_position_embeddings=1024,
+                    embedding_dim=dim,
+                    seq_length=1024,
+                )
+        return pos_enc
 
     def _init_attention_transformer(self, semantic_feat_out_emb=768, depth_feat_out_emb=768, hod_motion_emb=768, cross_motion_emb=768, cross_attention_num_heads = 4, cross_attention_num_layers = 2,
                                     cross_attention_use_ffn = False,     cross_attention_along_dim = "spatial"
@@ -408,36 +463,73 @@ class FusionModule(nn.Module):
             features.append(cross_motion_feat)
         return torch.cat(features, dim=-1)
 
+    def _apply_self_attention_along_dim(self, feat, attn, along_dim, b, t, p):
+        if along_dim == "spatial":
+            feat = rearrange(feat, "b t p d -> (b t) p d")
+            feat = attn(feat)
+            return rearrange(feat, "(b t) p d -> b t p d", b=b, t=t)
+        if along_dim == "temporal":
+            feat = rearrange(feat, "b t p d -> (b p) t d")
+            feat = attn(feat)
+            return rearrange(feat, "(b p) t d -> b t p d", b=b, p=p)
+
+    def _apply_pos_encoding_along_dim(self, feat, pos_encoding, along_dim, b, t, p):
+        if along_dim == "spatial":
+            feat = rearrange(feat, "b t p d -> (b t) p d")
+            feat = pos_encoding(feat)
+            return rearrange(feat, "(b t) p d -> b t p d", b=b, t=t)
+        if along_dim == "temporal":
+            feat = rearrange(feat, "b t p d -> (b p) t d")
+            feat = pos_encoding(feat)
+            return rearrange(feat, "(b p) t d -> b t p d", b=b, p=p)
+
+    def _apply_self_attention_pos_encoding(self, modality, feat, b, t, p):
+        if not self.self_attention_use_pos_encoding:
+            return feat
+        if modality not in self.self_attention_pos_encodings:
+            return feat
+        
+        # can be temporal, spatial or both, and the positional encoding will be applied accordingly
+        pos_encodings = self.self_attention_pos_encodings[modality]
+        for axis, pos_encoding in pos_encodings.items():
+            feat = self._apply_pos_encoding_along_dim(feat, pos_encoding, axis, b, t, p)
+
+        return feat
+
+    def _apply_self_attention(self, modality, feat, attn, b, t, p):
+        feat = self._apply_self_attention_pos_encoding(modality, feat, b, t, p)
+        return self._apply_self_attention_along_dim(
+            feat, attn, self.self_attention_across_dim, b, t, p
+        )
+
     def _self_attention_fusion(self, semantic_feat, depth_feat=None, hod_motion_feat=None, cross_motion_feat=None, return_per_modality=False):
         b, t, p, d = semantic_feat.shape
         
-        # Reshape from [B, T, P, D] to [B*T, P, D] for attention
-        semantic_reshaped = rearrange(semantic_feat, "b t p d -> (b t) p d")
-        semantic_attended = self.semantic_attn(semantic_reshaped)
-        semantic_attended = rearrange(semantic_attended, "(b t) p d -> b t p d", b=b, t=t)
-        
+        semantic_attended = self._apply_self_attention(
+            "semantic", semantic_feat, self.semantic_attn, b, t, p
+        )
         features = {"semantic": semantic_attended}
         
         if self.depth_attn is not None and depth_feat is not None:
-            depth_reshaped = rearrange(depth_feat, "b t p d -> (b t) p d")
-            depth_attended = self.depth_attn(depth_reshaped)
-            depth_attended = rearrange(depth_attended, "(b t) p d -> b t p d", b=b, t=t)
+            depth_attended = self._apply_self_attention(
+                "depth", depth_feat, self.depth_attn, b, t, p
+            )
             features["depth"] = depth_attended
         else:
             depth_attended = None
         
         if self.hod_motion_attn is not None and hod_motion_feat is not None:
-            hod_reshaped = rearrange(hod_motion_feat, "b t p d -> (b t) p d")
-            hod_attended = self.hod_motion_attn(hod_reshaped)
-            hod_attended = rearrange(hod_attended, "(b t) p d -> b t p d", b=b, t=t)
+            hod_attended = self._apply_self_attention(
+                "hod_motion", hod_motion_feat, self.hod_motion_attn, b, t, p
+            )
             features["hod_motion"] = hod_attended
         else:
             hod_attended = None
         
         if self.cross_motion_attn is not None and cross_motion_feat is not None:
-            cross_reshaped = rearrange(cross_motion_feat, "b t p d -> (b t) p d")
-            cross_attended = self.cross_motion_attn(cross_reshaped)
-            cross_attended = rearrange(cross_attended, "(b t) p d -> b t p d", b=b, t=t)
+            cross_attended = self._apply_self_attention(
+                "cross_motion", cross_motion_feat, self.cross_motion_attn, b, t, p
+            )
             features["cross_motion"] = cross_attended
         else:
             cross_attended = None
