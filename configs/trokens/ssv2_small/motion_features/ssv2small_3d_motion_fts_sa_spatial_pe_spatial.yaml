@@ -8,7 +8,7 @@ FEW_SHOT:
   K_SHOT: 1
   TRAIN_QUERY_PER_CLASS: 6
   TEST_QUERY_PER_CLASS: 1
-  TRAIN_EPISODES: 400 # for ssv2 small, 400 episodes were used.
+  TRAIN_EPISODES: 400
   TEST_EPISODES: 10000
   PATCH_TOKENS_AGG: spatial
   DIST_NORM: none
@@ -20,13 +20,14 @@ POINT_INFO:
   SAMPLING_TYPE: random
   NUM_POINTS_TO_SAMPLE: 256
   GRID_SIZE: 16
-  POINT_DIM : 2 # 2 for 2d, 3 for 3d
-  HOD_ORIENTATION_HIST_TYPE:  '2d' # '2d' or for 3d : '3d_interplane', '3d_spherical', '3d_spatio_temporal'
-  
+  POINT_DIM: 3
+  HOD_ORIENTATION_HIST_TYPE: '3d_interplane'
+
 TRAIN:
   ENABLE: True
   DATASET: Ssv2
-  BATCH_SIZE: 32
+  BATCH_SIZE: 4
+  GRAD_ACCUM_STEPS: 8
   EVAL_PERIOD: 5
   CHECKPOINT_PERIOD: 1
   AUTO_RESUME: True
@@ -43,8 +44,6 @@ DATA:
   INPUT_CHANNEL_NUM: [3]
   MEAN: [0.5, 0.5, 0.5]
   STD: [0.5, 0.5, 0.5]
-  PATH_TO_DATA_DIR: "/scratch1/pulkit/ssv2"
-  PATH_PREFIX: "/home/gamir/DER-Roei/datasets/smthsmth/frames"
   TRAIN_JITTER_SCALES_RELATIVE: [0.08, 1.0]
   TRAIN_JITTER_ASPECT_RELATIVE: [0.75, 1.3333]
   INV_UNIFORM_SAMPLE: True
@@ -68,11 +67,10 @@ SOLVER:
   MAX_EPOCH: 50
   MOMENTUM: 0.9
   WEIGHT_DECAY: 0.5
-  WARMUP_EPOCHS: 0
+  WARMUP_EPOCHS: 5
   OPTIMIZING_METHOD: adamw
   TEMPRATURE: 1.0
   WARMUP_START_LR: 1e-06
-  WARMUP_EPOCHS: 5
 MODEL:
   NUM_CLASSES: 64
   ARCH: slow
@@ -81,23 +79,41 @@ MODEL:
   VIT_TYPE: None
   RESNET_TYPE:
     None
-  USE_DEPTH: False # Set to True to enable depth-feature fusion
+  USE_DEPTH: True
+  USE_PRECOMPUTED_DEPTH: False
   DEPTH:
-    # VideoDepthAnything model configuration
-    ENCODER: "vitl" # "vits", "vitb", "vitl"
-    INPUT_SIZE: 518 # Input resolution 
-    MAX_RES: 1280 # Maximum resolution
-    FP32: False  # Use FP32 precision (default: FP16 for memory efficiency)
-    IS_METRICS: False # Use metric depth variant
+    MODEL: "dpt"
+    ENCODER: "vitb"
+    INPUT_SIZE: 518
+    MAX_RES: 1280
+    FP32: False
+    IS_METRICS: False
+  DEPTH_EMBEDDER:
+    INPUT_DEPTH_MAP_DIM: 256
+    OUTPUT_DEPTH_EMBED_DIM: 64
+  FUSION:
+    TYPE: self_attention
+    OUTPUT_DIM: None
+    SELF_ATTENTION_NUM_HEADS: 4
+    SELF_ATTENTION_USE_FFN: True
+    SELF_ATTENTION_DROPOUT_RATE: 0.0
+    SELF_ATTENTION_USE_POS_ENCODING: True
+    SELF_ATTENTION_POS_ENCODING_TYPE: fixed
+    SELF_ATTENTION_ACROSS_DIM: spatial
+    SELF_ATTENTION_POS_ENCODING_ACROSS_DIM: spatial
+  MOTION_MODULE:
+    INNER_MODULE_TYPE: depth_state_tcn
+    INTER_MODULE_TYPE: depth_relation
+    INNER_HIDDEN_DIM: 128
+    INTER_HIDDEN_DIM: 128
+    INNER_KERNEL_SIZE: 3
+    K_NEIGHBORS: 8
+    DROPOUT: 0.1
+    SMOOTH_Z: True
 TEST:
   ENABLE: True
   DATASET: Ssv2
-  BATCH_SIZE: 64
+  BATCH_SIZE: 32
 DATA_LOADER:
   NUM_WORKERS: 4
   PIN_MEMORY: True
-
-
-
-
-

@@ -423,10 +423,3 @@ class DepthAwareInterMotionModule(nn.Module):
 
         relation_feat = (attn.unsqueeze(-1) * edge_feat).sum(dim=3)
         return self.output_proj(relation_feat)
-
-
-
-
-
-
-

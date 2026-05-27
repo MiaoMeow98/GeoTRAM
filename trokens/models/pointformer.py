@@ -116,7 +116,20 @@ class Pointformer(nn.Module):
             hod_motion_feat_dim= self.embed_dim,
             use_cross_motion_module= cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE,
             cross_motion_feat_dim= self.embed_dim,
-            output_dim= cfg.MODEL.FUSION.OUTPUT_DIM
+            output_dim= cfg.MODEL.FUSION.OUTPUT_DIM,
+            self_attention_num_heads=cfg.MODEL.FUSION.SELF_ATTENTION_NUM_HEADS,
+            self_attention_dropout_rate=cfg.MODEL.FUSION.SELF_ATTENTION_DROPOUT_RATE,
+            self_attention_use_ffn=cfg.MODEL.FUSION.SELF_ATTENTION_USE_FFN,
+            self_attention_use_pos_encoding=cfg.MODEL.FUSION.SELF_ATTENTION_USE_POS_ENCODING,
+            self_attention_pos_encoding_type=cfg.MODEL.FUSION.SELF_ATTENTION_POS_ENCODING_TYPE,
+            self_attention_across_dim=cfg.MODEL.FUSION.SELF_ATTENTION_ACROSS_DIM,
+            self_attention_pos_encoding_across_dim=cfg.MODEL.FUSION.SELF_ATTENTION_POS_ENCODING_ACROSS_DIM,
+            cross_attention_num_heads=cfg.MODEL.FUSION.CROSS_ATTENTION_NUM_HEADS,
+            cross_attention_num_layers=cfg.MODEL.FUSION.CROSS_ATTENTION_NUM_LAYERS,
+            cross_attention_use_ffn=cfg.MODEL.FUSION.CROSS_ATTENTION_USE_FFN,
+            cross_attention_along_dim=cfg.MODEL.FUSION.CROSS_ATTENTION_ALONG_DIM,
+            gated_fusion_hidden_dim=cfg.MODEL.FUSION.GATED_FUSION_HIDDEN_DIM,
+            gated_fusion_output_dim=cfg.MODEL.FUSION.GATED_FUSION_OUTPUT_DIM,
         ).to(device)
                 
         # CLS token
@@ -305,7 +318,6 @@ class Pointformer(nn.Module):
         if cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
             if self.inner_module_type == "hod":
                 if cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
-                    #TODO(pulkit): make this dynamic
                     assert cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID_LEVELS == 3, 'hard coded for now'
                     feat_dim = _get_hod_base_dim(cfg) * 7
                 else:
@@ -415,7 +427,7 @@ class Pointformer(nn.Module):
         if depth_features is None:
             return None
         return 2.0 * depth_features - 1.0
-
+    
     # ============================================================================================
     def get_dino_outputs(self, x, return_depth_layers=False):
         """Run DINO once and optionally return intermediate layers for DPT."""
@@ -423,8 +435,8 @@ class Pointformer(nn.Module):
         batch_size, num_frames, channel, height, width = x.shape
         x = x.view(-1, channel, height, width)
         dino_device = next(self.dino.parameters()).device
-        x = x.to(device=dino_device, dtype=torch.float32)
-        with torch.autocast('cuda', enabled=False):
+        x = x.to(device=dino_device)
+        with torch.autocast('cuda', enabled=self.cfg.TRAIN.MIXED_PRECISION):
             if self.cfg.MODEL.TRAIN_BACKBONE:
                 dino_outputs = self.dino.get_intermediate_layers(
                     x,
@@ -624,14 +636,15 @@ class Pointformer(nn.Module):
                             "Online DPT depth requires DINO intermediate layers from the appearance extractor."
                         )
                     batch_size, num_frames, _, H, W = x.shape
-                    hidden_states_for_dpt = [h.detach() for h in hidden_states_for_dpt]
-                    cls_token = cls_token.detach()
+                    hidden_states_for_dpt = [h.detach().float() for h in hidden_states_for_dpt]
+                    cls_token = cls_token.detach().float()
                 # ============================================================================================
-                    depth_maps = self.depth_wrapper.get_dino_depth(
-                        hidden_states_for_dpt,
-                        cls_token,
-                        target_size=(H, W)
-                    )
+                    with torch.autocast("cuda", enabled=False):
+                        depth_maps = self.depth_wrapper.get_dino_depth(
+                            hidden_states_for_dpt,
+                            cls_token,
+                            target_size=(H, W),
+                        )
                     depth_maps = depth_maps.reshape(batch_size, num_frames, H, W).detach()
                     hidden_states_for_dpt = None
                     cls_token = None
@@ -730,7 +743,7 @@ class Pointformer(nn.Module):
 
             metadata['depth_features'] = depth_features
 
-            # Recompute 3D HOD with actual depth (replaces dataset placeholder)
+             # Recompute 3D HOD with actual depth (replaces dataset placeholder)
             if (self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE
                 and self.inner_module_type == "hod"):
                 preserve_temporal = (self.cfg.POINT_INFO.HOD.PRESERVE_TEMPORAL or
@@ -774,6 +787,7 @@ class Pointformer(nn.Module):
                 point_coords_for_motion = torch.cat(
                     [metadata['pred_tracks'].float(), zeros], dim=-1
                 )
+                
         if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
             if self.inner_module_type == "hod":
                 hod_motion_feat = self.hod_motion_module(metadata['hod_feat'].float())
