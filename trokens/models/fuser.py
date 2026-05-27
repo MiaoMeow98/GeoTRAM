@@ -304,7 +304,7 @@ class FusionModule(nn.Module):
         pos_enc = nn.ModuleDict()
         for axis in axes:
             if pos_encoding_type == "fixed":
-                pos_enc[axis] = FixedPositionalEncoding(dim, along_dim=axis)
+                pos_enc[axis] = FixedPositionalEncoding(dim, max_length=5000)
             elif pos_encoding_type == "learned":
                 pos_enc[axis] = LearnedPositionalEncoding(
                     max_position_embeddings=1024,
