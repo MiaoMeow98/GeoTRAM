@@ -18,12 +18,12 @@ class FixedPositionalEncoding(nn.Module):
             * (-torch.log(torch.tensor(10000.0)) / embedding_dim)
         )
         pe[:, 0::2] = torch.sin(position * div_term)
-        pe[:, 1::2] = torch.cos(position * div_term)
-        pe = pe.unsqueeze(0).transpose(0, 1)
+        pe[:, 1::2] = torch.cos(position * div_term[: pe[:, 1::2].shape[1]])
+        pe = pe.unsqueeze(0)
         self.register_buffer('pe', pe)
 
     def forward(self, x):
-        x = x + self.pe[: x.size(0), :]
+        x = x + self.pe[:, : x.size(1), :]
         return x
 
 
@@ -41,11 +41,13 @@ class LearnedPositionalEncoding(nn.Module):
     def forward(self, x, position_ids=None):
         # Get actual sequence length from input x
         seq_length = x.size(1)  # x shape: [B, seq_len, D]
+        if seq_length > self.max_position_embeddings:
+            raise ValueError(
+                f"Sequence length {seq_length} exceeds max positional encoding length {self.max_position_embeddings}"
+            )
         
         if position_ids is None:
-            # Use actual sequence length, capped by max_position_embeddings
-            actual_seq_length = min(seq_length, self.max_position_embeddings)
-            position_ids = self.position_ids[:, :actual_seq_length]
+            position_ids = self.position_ids[:, :seq_length]
 
         position_embeddings = self.pe(position_ids)
         return x + position_embeddings
