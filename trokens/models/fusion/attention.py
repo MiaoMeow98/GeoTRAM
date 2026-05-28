@@ -67,7 +67,7 @@ class SelfAttention(nn.Module):
                     embedding_dim=dim, 
                     max_length=max_seq_length
                 )
-            else:  # learned
+            else:
                 self.pos_encoding = LearnedPositionalEncoding(
                     max_position_embeddings=max_seq_length,
                     embedding_dim=dim,

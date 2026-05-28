@@ -188,7 +188,7 @@ class FusionModule(nn.Module):
                 hod_motion_feat_dim=hod_motion_feat_dim,
                 cross_motion_feat_dim=cross_motion_feat_dim,
                 self_attention_num_heads=self_attention_num_heads,
-                self_attention_use_ffn=False,  # Deliberately not using FFN in self-attention, since it's followed by cross-attention
+                self_attention_use_ffn=self_attention_use_ffn,
                 self_attention_use_pos_encoding=self_attention_use_pos_encoding,
                 self_attention_pos_encoding_type=self_attention_pos_encoding_type,
                 self_attention_dropout_rate=self_attention_dropout_rate,
@@ -322,6 +322,18 @@ class FusionModule(nn.Module):
 
         if depth_feat_out_emb != semantic_feat_out_emb:
             depth_feat_out_emb = semantic_feat_out_emb
+
+        active_dims = {"semantic": semantic_feat_out_emb}
+        if self.use_depth:
+            active_dims["depth"] = depth_feat_out_emb
+        if self.use_hod_motion_module:
+            active_dims["hod_motion"] = hod_motion_emb
+        if self.use_cross_motion_module:
+            active_dims["cross_motion"] = cross_motion_emb
+        if len(active_dims) < 2:
+            raise ValueError(
+                "Cross-attention requires at least two active modalities."
+            )
 
         if self.cross_attention_along_dim in ["spatial", "both"]:
             self.semantic_spatial_enc_layer = CrossAttentionEncoderLayer(

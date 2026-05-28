@@ -130,6 +130,8 @@ class Pointformer(nn.Module):
             cross_attention_along_dim=cfg.MODEL.FUSION.CROSS_ATTENTION_ALONG_DIM,
             gated_fusion_hidden_dim=cfg.MODEL.FUSION.GATED_FUSION_HIDDEN_DIM,
             gated_fusion_output_dim=cfg.MODEL.FUSION.GATED_FUSION_OUTPUT_DIM,
+            final_fusion_type=cfg.MODEL.FUSION.FINAL_FUSION_TYPE,
+            self_cross_attention_use_ffn=cfg.MODEL.FUSION.SELF_CROSS_ATTENTION_USE_FFN,
         ).to(device)
                 
         # CLS token
