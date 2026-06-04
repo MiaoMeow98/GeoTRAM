@@ -30,7 +30,25 @@ def add_custom_config(cfg):
     cfg.FEW_SHOT.TRAIN_OG_EPISODES = False
     cfg.FEW_SHOT.CLASS_LOSS_LAMBDA = 1.0
     cfg.FEW_SHOT.Q2S_LOSS_LAMBDA = 1.0
-
+    # few-shot classifier:
+    # - frame_proto: original prototype frame-token matching
+    # - traj_instance: trajectory-native instance matching over support instances
+    # - dual: frame_proto + TRAJ_SCORE_LAMBDA * traj_instance
+    cfg.FEW_SHOT.CLASSIFIER_MODE = 'frame_proto'
+    cfg.FEW_SHOT.TRAJ_SCORE_LAMBDA = 0.5
+    cfg.FEW_SHOT.TRAJ_REWEIGHT = CfgNode()
+    cfg.FEW_SHOT.TRAJ_REWEIGHT.ENABLE = False
+    # choose cls source for trajectory-similarity reweight:
+    # - video: pointformer video cls token
+    # - dino: DINOv2 video cls token
+    # - fusion: weighted fusion of video and DINO cls token
+    cfg.FEW_SHOT.TRAJ_REWEIGHT.SIM_CLS_SOURCE = "fusion"
+    cfg.FEW_SHOT.TRAJ_REWEIGHT.FUSION_ALPHA = 0.5
+    cfg.FEW_SHOT.TRAJ_REWEIGHT.TEMPERATURE = 1.0
+    cfg.FEW_SHOT.TRAJ_REWEIGHT.THRESHOLD = 0.0
+    cfg.FEW_SHOT.TRAJ_REWEIGHT.MIN_WEIGHT = 0.0
+    cfg.FEW_SHOT.TRAJ_REWEIGHT.USE_VISIBILITY_MASK = True
+    
     # point info config
     cfg.POINT_INFO = CfgNode()
     cfg.POINT_INFO.ENABLE = True
