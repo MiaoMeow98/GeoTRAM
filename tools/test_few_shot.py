@@ -33,7 +33,7 @@ def wandb_init_dict(cfg_node):
             cfg_dict[k] = wandb_init_dict(v)
         return cfg_dict
 # pylint: disable=line-too-long
-def process_patch_tokens(cfg, support_tokens, query_tokens):
+def _process_patch_tokens_frame(cfg, support_tokens, query_tokens):
     """
     Process the patch tokens for few shot learning.
     Ref: https://github.com/alibaba-mmai-research/MoLo/blob/f7f73b6dd8cba446b414b1c47652ab26033bc88e/models/base/few_shot.py#L2552
@@ -78,6 +78,72 @@ def process_patch_tokens(cfg, support_tokens, query_tokens):
         dist_logits = max_dist - dist_logits
     return - dist_logits
 
+
+def _process_patch_tokens_traj_instance(
+    cfg,
+    support_tokens,
+    query_tokens,
+    support_batch_labels,
+    class_order,
+):
+    """Trajectory-native support-query matching over support instances."""
+    support_tokens = F.relu(support_tokens)
+    query_tokens = F.relu(query_tokens)
+
+    if support_tokens.ndim != 4 or query_tokens.ndim != 4:
+        raise ValueError(
+            "Trajectory classifier requires 4D patch tokens [B, T, P, C]."
+        )
+
+    support_tokens = F.normalize(support_tokens, dim=-1)
+    query_tokens = F.normalize(query_tokens, dim=-1)
+
+    sim = torch.einsum('qtpc,stkc->qtspk', query_tokens, support_tokens).mean(dim=1)
+    q2s = sim.max(dim=3)[0].mean(dim=2)  # [Q, S]
+    s2q = sim.max(dim=2)[0].mean(dim=2)  # [Q, S]
+    inst_scores = 0.5 * (q2s + s2q)
+
+    class_logits = []
+    for class_id in class_order:
+        class_mask = support_batch_labels == class_id
+        if class_mask.any():
+            class_logits.append(inst_scores[:, class_mask].mean(dim=1))
+        else:
+            class_logits.append(torch.full_like(inst_scores[:, 0], -1e4))
+    class_logits = torch.stack(class_logits, dim=1)
+
+    if cfg.FEW_SHOT.DIST_NORM == 'max_div':
+        max_score = class_logits.max(dim=1, keepdim=True)[0]
+        class_logits = class_logits / (max_score + 1e-6)
+    elif cfg.FEW_SHOT.DIST_NORM == 'max_sub':
+        max_score = class_logits.max(dim=1, keepdim=True)[0]
+        class_logits = class_logits - max_score
+    return class_logits
+
+
+def process_patch_tokens(cfg, patch_support_query_dict):
+    """Few-shot classifier wrapper with frame/traj/dual modes."""
+    mode = cfg.FEW_SHOT.CLASSIFIER_MODE
+    support_proto = patch_support_query_dict['support_preds']
+    query_tokens = patch_support_query_dict['query_preds']
+    frame_logits = _process_patch_tokens_frame(cfg, support_proto, query_tokens)
+    if mode == 'frame_proto':
+        return frame_logits
+
+    traj_logits = _process_patch_tokens_traj_instance(
+        cfg,
+        patch_support_query_dict['support_raw_preds'],
+        query_tokens,
+        patch_support_query_dict['support_raw_batch_labels'],
+        patch_support_query_dict['support_batch_labels'],
+    )
+    
+    if mode == 'traj_instance':
+        return traj_logits
+    if mode == 'dual':
+        return frame_logits + cfg.FEW_SHOT.TRAJ_SCORE_LAMBDA * traj_logits
+    raise NotImplementedError(f"Unsupported FEW_SHOT.CLASSIFIER_MODE={mode}")
+
 def cos_sim(x, y, epsilon=0.01):
     """
     Calculates the cosine similarity between the last dimension of two tensors.
@@ -99,19 +165,19 @@ def support_query_split(preds, labels, metadata):
     sample_info = np.array(metadata['sample_type'])
     batch_labels = metadata['batch_label']
     support_condition = sample_info=='support'
-    support_labels = labels[support_condition]
-    support_preds = preds[support_condition]
-    support_batch_labels = batch_labels[support_condition]
+    support_labels_raw = labels[support_condition]
+    support_preds_raw = preds[support_condition]
+    support_batch_labels_raw = batch_labels[support_condition]
 
     # average the support preds for each class
     support_to_take = []
     support_main_label_to_take = []
     support_batch_label_to_take = []
-    for label in np.unique(support_batch_labels.cpu().numpy()):
-        label_condition = support_batch_labels==label
-        label_mean_support = support_preds[label_condition].mean(dim=0,
+    for label in np.unique(support_batch_labels_raw.cpu().numpy()):
+        label_condition = support_batch_labels_raw==label
+        label_mean_support = support_preds_raw[label_condition].mean(dim=0,
                                                                 keepdims=True)
-        support_main_label = support_labels[label_condition][0]
+        support_main_label = support_labels_raw[label_condition][0]
         support_main_label_to_take.append(support_main_label)
         support_batch_label_to_take.append(label)
         support_to_take.append(label_mean_support)
@@ -129,6 +195,9 @@ def support_query_split(preds, labels, metadata):
         'support_labels':support_labels,
         'support_batch_labels':support_batch_labels,
         'support_preds':support_preds,
+        'support_raw_labels':support_labels_raw,
+        'support_raw_batch_labels':support_batch_labels_raw,
+        'support_raw_preds':support_preds_raw,
         'query_preds':query_preds
     }
     return return_dict
@@ -184,10 +253,7 @@ def test_epoch(val_loader, model, val_meter, cur_epoch, cfg):
         preds, patch_tokens = model(input_dict)
 
         patch_support_query_dict = support_query_split(patch_tokens, labels, meta)
-        patch_q2s_logits = process_patch_tokens(
-                                    cfg,
-                                    patch_support_query_dict['support_preds'],
-                                    patch_support_query_dict['query_preds'])
+        patch_q2s_logits = process_patch_tokens(cfg, patch_support_query_dict)
         q2s_labels = patch_support_query_dict['query_batch_labels']
         q2s_loss = F.cross_entropy(patch_q2s_logits, q2s_labels)
 
