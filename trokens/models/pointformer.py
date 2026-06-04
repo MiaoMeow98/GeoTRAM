@@ -469,15 +469,17 @@ class Pointformer(nn.Module):
                         n=[2, 5, 8, 11] if return_depth_layers else [11],
                         return_class_token=need_cls_token,
                     )
-        if need_cls_token:
-            if return_depth_layers:
+        if need_cls_token: # True
+            if return_depth_layers: # True
                 hidden_states_for_dpt = [patch_tokens for patch_tokens, _ in dino_outputs]
+                cls_tokens_for_dpt = [cls_token.unsqueeze(1).to(dino_device) for _, cls_token in dino_outputs]
                 feat = hidden_states_for_dpt[-1]
                 cls_token_per_frame = dino_outputs[-1][1]
             else:
                 hidden_states_for_dpt = None
                 feat, cls_token_per_frame = dino_outputs[-1]
-            cls_token = cls_token_per_frame.unsqueeze(1).to(dino_device) if return_depth_layers else None
+                cls_tokens_for_dpt = None
+            cls_token = cls_tokens_for_dpt if return_depth_layers else None
             dino_video_cls = cls_token_per_frame.view(batch_size, num_frames, -1).mean(dim=1)
         else:
             hidden_states_for_dpt = None
