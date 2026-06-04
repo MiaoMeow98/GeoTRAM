@@ -722,7 +722,7 @@ class Pointformer(nn.Module):
                         )
                     batch_size, num_frames, _, H, W = x.shape
                     hidden_states_for_dpt = [h.detach().float() for h in hidden_states_for_dpt]
-                    cls_token = cls_token.detach().float()
+                    cls_token = [token.detach() for token in cls_token].float()
                 # ============================================================================================
                     with torch.autocast("cuda", enabled=False):
                         depth_maps = self.depth_wrapper.get_dino_depth(
