@@ -204,6 +204,22 @@ class Pointformer(nn.Module):
         else:
             self.head = (nn.Linear(self.embed_dim, self.num_classes)
                 if self.num_classes > 0 else nn.Identity())
+
+        # ==============================================================================================================
+        self.traj_reweight_enable = cfg.FEW_SHOT.TRAJ_REWEIGHT.ENABLE # True in default
+        self.traj_reweight_sim_cls_source = cfg.FEW_SHOT.TRAJ_REWEIGHT.SIM_CLS_SOURCE.lower() # "fusion" in default
+        self.traj_reweight_fusion_alpha = cfg.FEW_SHOT.TRAJ_REWEIGHT.FUSION_ALPHA # 0.6 in default
+        self.traj_reweight_temperature = cfg.FEW_SHOT.TRAJ_REWEIGHT.TEMPERATURE # 0.5 in default 
+        self.traj_reweight_threshold = cfg.FEW_SHOT.TRAJ_REWEIGHT.THRESHOLD # 0.0 in default 
+        self.traj_reweight_min_weight = cfg.FEW_SHOT.TRAJ_REWEIGHT.MIN_WEIGHT # 0.1 in default 
+        self.traj_reweight_use_visibility_mask = cfg.FEW_SHOT.TRAJ_REWEIGHT.USE_VISIBILITY_MASK # True in default 
+        self.sim_video_cls_proj = nn.Identity()
+        if self.dino_feat_size == self.fusion_module.output_dim:
+            self.sim_dino_cls_proj = nn.Identity()
+        else:
+            self.sim_dino_cls_proj = nn.Linear(self.dino_feat_size, self.fusion_module.output_dim)
+        # ==============================================================================================================
+
         self.dino_num_patch_side = 224 // self.patch_size
         self.spatial_pos_embed = nn.Parameter(
             torch.zeros(1, self.embed_dim, self.dino_num_patch_side,
@@ -431,50 +447,106 @@ class Pointformer(nn.Module):
         return 2.0 * depth_features - 1.0
     
     # ============================================================================================
-    def get_dino_outputs(self, x, return_depth_layers=False):
+    def get_dino_outputs(self, x, return_depth_layers=False, return_cls_token=False):
         """Run DINO once and optionally return intermediate layers for DPT."""
         self.dino.eval()
         batch_size, num_frames, channel, height, width = x.shape
         x = x.view(-1, channel, height, width)
         dino_device = next(self.dino.parameters()).device
-        x = x.to(device=dino_device)
-        with torch.autocast('cuda', enabled=self.cfg.TRAIN.MIXED_PRECISION):
+        x = x.to(device=dino_device, dtype=torch.float32)
+        need_cls_token = return_depth_layers or return_cls_token
+        with torch.autocast('cuda', enabled=False):
             if self.cfg.MODEL.TRAIN_BACKBONE:
                 dino_outputs = self.dino.get_intermediate_layers(
                     x,
                     n=[2, 5, 8, 11] if return_depth_layers else [11],
-                    return_class_token=return_depth_layers,
+                    return_class_token=need_cls_token,
                 )
             else:
                 with torch.no_grad():
                     dino_outputs = self.dino.get_intermediate_layers(
                         x,
                         n=[2, 5, 8, 11] if return_depth_layers else [11],
-                        return_class_token=return_depth_layers,
+                        return_class_token=need_cls_token,
                     )
-
-        if return_depth_layers:
-            hidden_states_for_dpt = [patch_tokens for patch_tokens, _ in dino_outputs]
-            feat = hidden_states_for_dpt[-1]
-            cls_token = dino_outputs[-1][1].unsqueeze(1).to(dino_device)
+        if need_cls_token:
+            if return_depth_layers:
+                hidden_states_for_dpt = [patch_tokens for patch_tokens, _ in dino_outputs]
+                feat = hidden_states_for_dpt[-1]
+                cls_token_per_frame = dino_outputs[-1][1]
+            else:
+                hidden_states_for_dpt = None
+                feat, cls_token_per_frame = dino_outputs[-1]
+            cls_token = cls_token_per_frame.unsqueeze(1).to(dino_device) if return_depth_layers else None
+            dino_video_cls = cls_token_per_frame.view(batch_size, num_frames, -1).mean(dim=1)
         else:
             hidden_states_for_dpt = None
             cls_token = None
+            dino_video_cls = None
             feat = dino_outputs[-1]
 
         feat_size = feat.shape[-1]
         feat = feat.view(batch_size, num_frames, self.dino_num_patch_side,
                          self.dino_num_patch_side, feat_size)
-        feat = feat.to(next(self.parameters()).device)
-
-        return feat, cls_token, hidden_states_for_dpt
+        model_device = next(self.parameters()).device
+        feat = feat.to(model_device)
+        if dino_video_cls is not None:
+            dino_video_cls = dino_video_cls.to(model_device)
+            
+        # "cls token" is Dinov2 last layer cls token, which is used for later Dinov2 depth estimation;
+        # "dino_video_cls" is the temporal-averaging "cls token", which is used for later few-shot trajectory reweighting.
+        return feat, cls_token, hidden_states_for_dpt, dino_video_cls
 
     def get_dino_features(self, x):
         """Get final-layer DINO features for appearance branch only."""
         feat, _, _ = self.get_dino_outputs(x, return_depth_layers=False)
         return feat
     # ============================================================================================
+    
+    def _get_similarity_cls_token(self, cls_x_raw, dino_video_cls):
+        """Select cls token source used for trajectory similarity reweighting."""
+        source = self.traj_reweight_sim_cls_source
+        if source == "video":
+            return self.sim_video_cls_proj(cls_x_raw)
+        if source == "dino":
+            if dino_video_cls is None:
+                raise ValueError("DINO cls token is required when SIM_CLS_SOURCE='dino'.")
+            return self.sim_dino_cls_proj(dino_video_cls)
+        if source in {"fusion", "fused"}:
+            if dino_video_cls is None:
+                raise ValueError("DINO cls token is required when SIM_CLS_SOURCE='fusion'.")
+            video_cls = self.sim_video_cls_proj(cls_x_raw)
+            dino_cls = self.sim_dino_cls_proj(dino_video_cls)
+            alpha = self.traj_reweight_fusion_alpha
+            return alpha * video_cls + (1.0 - alpha) * dino_cls # linear fusion of video-level and dino-level cls tokens
+        raise ValueError(f"Unsupported SIM_CLS_SOURCE={source}")
 
+    def _apply_traj_similarity_reweight(self, patch_x, metadata, cls_x_raw, dino_video_cls):
+        """Reweight trajectory tokens by similarity to selected cls token."""
+        if patch_x.ndim != 4:
+            return patch_x, None
+
+        if self.traj_reweight_use_visibility_mask and "pred_visibility" in metadata:
+            visibility = metadata["pred_visibility"].float().to(patch_x.device).unsqueeze(-1)
+            denom = visibility.sum(dim=1, keepdim=False).clamp_min(1e-6)
+            traj_repr = (patch_x * visibility).sum(dim=1) / denom
+        else:
+            traj_repr = patch_x.mean(dim=1)
+
+        sim_cls = self._get_similarity_cls_token(cls_x_raw, dino_video_cls)
+        sim_cls = F.normalize(sim_cls, dim=-1)
+        traj_repr = F.normalize(traj_repr, dim=-1)
+        sim = torch.einsum("bd,bnd->bn", sim_cls, traj_repr)
+
+        temperature = max(self.traj_reweight_temperature, 1e-6)
+        weights = torch.sigmoid((sim - self.traj_reweight_threshold) / temperature)
+        if self.traj_reweight_min_weight > 0.0: # min_weight default sets to 0.1
+            weights = self.traj_reweight_min_weight + (1.0 - self.traj_reweight_min_weight) * weights
+
+        patch_x = patch_x * weights.unsqueeze(1).unsqueeze(-1)
+        return patch_x, weights
+
+    
     def pt_forward(self, x, metadata):
         """ Forward pass for point tracking based transformer model.
 
@@ -516,31 +588,32 @@ class Pointformer(nn.Module):
         if self.cfg.MODEL.ADAPOOLING.ENABLE:
             if self.cfg.MODEL.ADAPOOLING.TYPE == 'temporal_spatial':
                 extra_cls_token =  self.agg_cls_token.expand(bs * num_points, -1, -1)
-                cls_x, patch_x = self.adaptive_pooling(x, extra_cls_token)
+                cls_x_raw, patch_x = self.adaptive_pooling(x, extra_cls_token)
                 patch_x = rearrange(patch_x, 'b n d -> b 1 n d')
 
             elif self.cfg.MODEL.ADAPOOLING.TYPE == 'spatial_temporal':
                 extra_cls_token = self.agg_cls_token.expand(bs * temporal_dim, -1, -1)
-                cls_x, patch_x = self.adaptive_pooling(x, extra_cls_token)
+                cls_x_raw, patch_x = self.adaptive_pooling(x, extra_cls_token)
                 patch_x = rearrange(patch_x, 'b t d -> b t 1 d')
+            cls_x = self.pre_logits(cls_x_raw)
 
         else:
             x = self.norm(x)
             if self.cfg.MODEL.USE_CLS_TOKEN:
-                cls_x, patch_x = x[:, 0], x[:, 1:]
+                cls_x_raw, patch_x = x[:, 0], x[:, 1:]
                 if self.cfg.MODEL.USE_PATCH_AS_CLS:
-                    cls_x = patch_x.mean(dim=1)
+                    cls_x_raw = patch_x.mean(dim=1)
             else:
                 # If cls token is not ued, for now using global average pooling
-                cls_x = x.mean(dim=1)
+                cls_x_raw = x.mean(dim=1)
                 patch_x = x
 
-            cls_x = self.pre_logits(cls_x)
+            cls_x = self.pre_logits(cls_x_raw)
             # Taking the patch tokens back to the input shape
             patch_x = rearrange(patch_x, 'b (n t) d -> b t n d', t=temporal_dim)
         if not torch.isfinite(x).all():
             print("WARNING: nan in features out")
-        return cls_x, patch_x
+        return cls_x, patch_x, cls_x_raw
 
     def add_st_pos_embeddings(self, x):
         """ Add spatial and temporal positional embeddings to the input features.
@@ -579,7 +652,8 @@ class Pointformer(nn.Module):
 
         depth_maps = None
         depth_features = None
-        cls_token = None
+        cls_token = None # Dino cls token for depth estimation
+        dino_video_cls = None # Temporal-averaged Dino cls token for trajectory-reweighting
         hidden_states_for_dpt = None
             
         hod_motion_feat = None
@@ -605,8 +679,15 @@ class Pointformer(nn.Module):
                         and self.depth_wrapper is not None
                         and self.cfg.MODEL.DEPTH.MODEL == "dpt"
                     )
-                    feat_to_use, cls_token, hidden_states_for_dpt = self.get_dino_outputs(
-                        x, return_depth_layers=use_online_dpt
+                    need_dino_cls_for_reweight = (
+                        self.traj_reweight_enable
+                        and self.cfg.TASK == "few_shot"
+                        and self.traj_reweight_sim_cls_source in {"dino", "fusion", "fused"}
+                    )
+                    feat_to_use, cls_token, hidden_states_for_dpt, dino_video_cls = self.get_dino_outputs(
+                        x,
+                        return_depth_layers=use_online_dpt,
+                        return_cls_token=need_dino_cls_for_reweight,
                     )
                     # ============================================================================================
 
@@ -850,13 +931,23 @@ class Pointformer(nn.Module):
             cross_motion_feat=cross_motion_feat if self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE else None,
         )
         
-        cls_x, patch_x = self.pt_forward(sampled_feat, metadata)
-        # x = self.forward_features(x, metadata) # [BS, d]
+        cls_x, patch_x, cls_x_raw = self.pt_forward(sampled_feat, metadata)
+        if self.traj_reweight_enable and self.cfg.TASK == 'few_shot':
+            requires_dino_cls = self.traj_reweight_sim_cls_source in {"dino", "fusion", "fused"}
+            if requires_dino_cls and dino_video_cls is None:
+                # FLOPs/activation tracing may call forward with skip_feat_extractor=True.
+                # In that path DINO cls is unavailable, so skip reweighting safely.
+                metadata["traj_similarity_weights"] = None
+            else:
+                patch_x, similarity_weights = self._apply_traj_similarity_reweight(
+                    patch_x=patch_x,
+                    metadata=metadata,
+                    cls_x_raw=cls_x_raw,
+                    dino_video_cls=dino_video_cls,
+                )
+                metadata["traj_similarity_weights"] = similarity_weights
         x = self.head_drop(cls_x)
-
-
         x = self.head(x)
-        # previously there was a softmax here for validation which messed up the loss computation
         if self.cfg.TASK == 'few_shot':
             return x, patch_x
         return x
