@@ -373,7 +373,15 @@ class BaseDataset(torch.utils.data.Dataset):
                 ).squeeze(1)  # [T, target_h, target_w]
             metadata['depth_maps'] = dm
 
-        if self.cfg.POINT_INFO.HOD.GET_FEAT:
+        use_legacy_hod_feat = (
+            self.cfg.POINT_INFO.HOD.GET_FEAT and
+            (
+                not self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE
+                or self.cfg.MODEL.MOTION_MODULE.INNER_MODULE_TYPE == 'hod'
+            )
+        )
+
+        if use_legacy_hod_feat:
             if (self.cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID or
                 self.cfg.POINT_INFO.HOD.PRESERVE_TEMPORAL):
                 preserve_temporal = True
@@ -442,6 +450,7 @@ class BaseDataset(torch.utils.data.Dataset):
 
         label = self._labels[index]
         vid_id = self.dict_vid_id[index // self._num_clips]
+        # print("metadata keys: ", metadata.keys())
 
         return video, label, vid_id, metadata
 

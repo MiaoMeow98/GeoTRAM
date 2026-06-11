@@ -13,7 +13,9 @@ from torch.nn.init import trunc_normal_
 from trokens.models.attention import TrajectoryAttentionBlock
 from trokens.models.branches.motion_blocks import (
     CrossMotionModule,
-    HODMotionModule
+    HODMotionModule,
+    DepthAwareInnerMotionModule,
+    DepthAwareInterMotionModule,
 )
 from trokens.datasets.hod import get_orientation_hist
 from trokens.models.depth_wrapper import DepthWrapper, DepthEmbedder
@@ -87,6 +89,8 @@ class Pointformer(nn.Module):
         self.head_act = cfg.MF.HEAD_ACT
         self.cfg = cfg
         self.use_precomputed_depth = cfg.MODEL.USE_PRECOMPUTED_DEPTH
+        self.inner_module_type = cfg.MODEL.MOTION_MODULE.INNER_MODULE_TYPE
+        self.inter_module_type = cfg.MODEL.MOTION_MODULE.INTER_MODULE_TYPE
         self.num_patches = (224 // self.patch_size) ** 2
         if cfg.POINT_INFO.ENABLE:
             self.point_grid_size = self.get_point_grid_size()
@@ -94,7 +98,8 @@ class Pointformer(nn.Module):
             self.point_grid_size = int(self.num_patches ** 0.5)
 
         # fusion module logic
-        if cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
+        if (cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE
+            and self.inner_module_type == "hod"):
             if cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
                 feat_dim = _get_hod_base_dim(cfg) * 7
             else:
@@ -111,7 +116,22 @@ class Pointformer(nn.Module):
             hod_motion_feat_dim= self.embed_dim,
             use_cross_motion_module= cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE,
             cross_motion_feat_dim= self.embed_dim,
-            output_dim= cfg.MODEL.FUSION.OUTPUT_DIM
+            output_dim= cfg.MODEL.FUSION.OUTPUT_DIM,
+            self_attention_num_heads=cfg.MODEL.FUSION.SELF_ATTENTION_NUM_HEADS,
+            self_attention_dropout_rate=cfg.MODEL.FUSION.SELF_ATTENTION_DROPOUT_RATE,
+            self_attention_use_ffn=cfg.MODEL.FUSION.SELF_ATTENTION_USE_FFN,
+            self_attention_use_pos_encoding=cfg.MODEL.FUSION.SELF_ATTENTION_USE_POS_ENCODING,
+            self_attention_pos_encoding_type=cfg.MODEL.FUSION.SELF_ATTENTION_POS_ENCODING_TYPE,
+            self_attention_across_dim=cfg.MODEL.FUSION.SELF_ATTENTION_ACROSS_DIM,
+            self_attention_pos_encoding_across_dim=cfg.MODEL.FUSION.SELF_ATTENTION_POS_ENCODING_ACROSS_DIM,
+            cross_attention_num_heads=cfg.MODEL.FUSION.CROSS_ATTENTION_NUM_HEADS,
+            cross_attention_num_layers=cfg.MODEL.FUSION.CROSS_ATTENTION_NUM_LAYERS,
+            cross_attention_use_ffn=cfg.MODEL.FUSION.CROSS_ATTENTION_USE_FFN,
+            cross_attention_along_dim=cfg.MODEL.FUSION.CROSS_ATTENTION_ALONG_DIM,
+            gated_fusion_hidden_dim=cfg.MODEL.FUSION.GATED_FUSION_HIDDEN_DIM,
+            gated_fusion_output_dim=cfg.MODEL.FUSION.GATED_FUSION_OUTPUT_DIM,
+            final_fusion_type=cfg.MODEL.FUSION.FINAL_FUSION_TYPE,
+            self_cross_attention_use_ffn=cfg.MODEL.FUSION.SELF_CROSS_ATTENTION_USE_FFN,
         ).to(device)
                 
         # CLS token
@@ -261,6 +281,8 @@ class Pointformer(nn.Module):
             if cfg.MODEL.DEPTH.MODEL == "dpt":
                 self.depth_wrapper.depth_neck.float()
                 self.depth_wrapper.depth_head.float()
+                self.depth_wrapper.depth_neck.eval()
+                self.depth_wrapper.depth_head.eval()
             else:
                 self.depth_wrapper.video_depth_anything.eval()
                 self.depth_wrapper.video_depth_anything = self.depth_wrapper.video_depth_anything.to(device)
@@ -277,24 +299,47 @@ class Pointformer(nn.Module):
             self.depth_embedder = None
               
         if cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE:
-            self.cross_motion_module = CrossMotionModule(
-                out_feature_dim=self.embed_dim,
-                num_patches=self.num_patches,
-                in_fea_dim_crossmotion=self.cfg.POINT_INFO.POINT_DIM * self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE,
-            )
+            if self.inter_module_type == "legacy_cross":
+                self.cross_motion_module = CrossMotionModule(
+                    out_feature_dim=self.embed_dim,
+                    num_patches=self.num_patches,
+                    in_fea_dim_crossmotion=self.cfg.POINT_INFO.POINT_DIM * self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE,
+                )
+            elif self.inter_module_type == "depth_relation":
+                self.cross_motion_module = DepthAwareInterMotionModule(
+                    out_feature_dim=self.embed_dim,
+                    node_feature_dim=self.embed_dim,
+                    edge_hidden_dim=cfg.MODEL.MOTION_MODULE.INTER_HIDDEN_DIM,
+                    edge_input_dim=12,
+                    k_neighbors=cfg.MODEL.MOTION_MODULE.K_NEIGHBORS,
+                    dropout=cfg.MODEL.MOTION_MODULE.DROPOUT,
+                )
+            else:
+                raise ValueError(f"Unsupported inter trajectory module type: {self.inter_module_type}")
 
         if cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
-            if cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
-                #TODO(pulkit): make this dynamic
-                assert cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID_LEVELS == 3, 'hard coded for now'
-                feat_dim = _get_hod_base_dim(cfg) * 7
+            if self.inner_module_type == "hod":
+                if cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID:
+                    assert cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID_LEVELS == 3, 'hard coded for now'
+                    feat_dim = _get_hod_base_dim(cfg) * 7
+                else:
+                    feat_dim = _get_hod_base_dim(cfg)
+                self.hod_motion_module = HODMotionModule(
+                    in_feature_dim=feat_dim,
+                    out_feature_dim=self.embed_dim,
+                    num_patches=self.num_patches,
+                )
+            elif self.inner_module_type == "depth_state_tcn":
+                self.hod_motion_module = DepthAwareInnerMotionModule(
+                    out_feature_dim=self.embed_dim,
+                    hidden_dim=cfg.MODEL.MOTION_MODULE.INNER_HIDDEN_DIM,
+                    input_dim=13,
+                    kernel_size=cfg.MODEL.MOTION_MODULE.INNER_KERNEL_SIZE,
+                    dropout=cfg.MODEL.MOTION_MODULE.DROPOUT,
+                    smooth_z=cfg.MODEL.MOTION_MODULE.SMOOTH_Z,
+                )
             else:
-                feat_dim = _get_hod_base_dim(cfg)
-            self.hod_motion_module = HODMotionModule(
-                in_feature_dim=feat_dim,
-                out_feature_dim=self.embed_dim,
-                num_patches=self.num_patches,
-            )
+                raise ValueError(f"Unsupported inner trajectory module type: {self.inner_module_type}")
 
     def hook_fn(self, feat_dict, layer_name):
         """Hook function to extract features of specific layers"""
@@ -350,35 +395,85 @@ class Pointformer(nn.Module):
         all_divisors = divisors(self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE)
         return all_divisors[len(all_divisors) // 2]
 
-    def get_dino_features(self, x):
-        """ Get DINO features
-        Args:
-            x (torch.Tensor): Input features of shape [BS, T, C, H, W]
+    def _resolve_point_depth_features(self, metadata, depth_maps, device):
+        """Get per-point depth features from cached metadata or depth maps."""
+        depth_features = metadata.get("depth_features", None)
+        if depth_features is not None:
+            return depth_features.to(device).float()
 
-        Returns:
-            torch.Tensor: DINO features of shape [BS, T, P, Q, D]
-        """
+        depth_maps_meta = metadata.get("depth_maps", None)
+        if depth_maps_meta is None:
+            depth_maps_meta = depth_maps
+
+        if depth_maps_meta is None:
+            return None
+
+        sampled_depth = []
+        for batch_idx in range(depth_maps_meta.shape[0]):
+            curr_depth_map = depth_maps_meta[batch_idx].to(device).float() if torch.is_tensor(depth_maps_meta) else torch.as_tensor(
+                depth_maps_meta[batch_idx], dtype=torch.float32, device=device
+            )
+            sampled_depth.append(sample_depth_at_tracks(
+                curr_depth_map,
+                metadata['pred_tracks'][batch_idx],
+                metadata['pred_visibility'][batch_idx],
+                device=device,
+            ))
+        depth_features = torch.stack(sampled_depth, dim=0)
+        metadata['depth_features'] = depth_features
+        return depth_features
+
+    @staticmethod
+    def _remap_depth_to_motion_range(depth_features):
+        """Remap depth features from [0, 1] to [-1, 1] for motion encoding."""
+        if depth_features is None:
+            return None
+        return 2.0 * depth_features - 1.0
+    
+    # ============================================================================================
+    def get_dino_outputs(self, x, return_depth_layers=False):
+        """Run DINO once and optionally return intermediate layers for DPT."""
         self.dino.eval()
         batch_size, num_frames, channel, height, width = x.shape
         x = x.view(-1, channel, height, width)
         dino_device = next(self.dino.parameters()).device
-        x = x.to(device=dino_device, dtype=torch.float32)
-        with torch.autocast('cuda', enabled=False):
+        x = x.to(device=dino_device)
+        with torch.autocast('cuda', enabled=self.cfg.TRAIN.MIXED_PRECISION):
             if self.cfg.MODEL.TRAIN_BACKBONE:
-                _ = self.dino(x)
+                dino_outputs = self.dino.get_intermediate_layers(
+                    x,
+                    n=[2, 5, 8, 11] if return_depth_layers else [11],
+                    return_class_token=return_depth_layers,
+                )
             else:
                 with torch.no_grad():
-                    _ = self.dino(x)
-        #using hooks to get the patch tokens
-        feat = self.feat_dict['dino'][:, self.dino.num_register_tokens + 1 :]
+                    dino_outputs = self.dino.get_intermediate_layers(
+                        x,
+                        n=[2, 5, 8, 11] if return_depth_layers else [11],
+                        return_class_token=return_depth_layers,
+                    )
+
+        if return_depth_layers:
+            hidden_states_for_dpt = [patch_tokens for patch_tokens, _ in dino_outputs]
+            feat = hidden_states_for_dpt[-1]
+            cls_token = dino_outputs[-1][1].unsqueeze(1).to(dino_device)
+        else:
+            hidden_states_for_dpt = None
+            cls_token = None
+            feat = dino_outputs[-1]
+
         feat_size = feat.shape[-1]
-        #dino patch side is fine
         feat = feat.view(batch_size, num_frames, self.dino_num_patch_side,
                          self.dino_num_patch_side, feat_size)
         feat = feat.to(next(self.parameters()).device)
 
-        return feat
+        return feat, cls_token, hidden_states_for_dpt
 
+    def get_dino_features(self, x):
+        """Get final-layer DINO features for appearance branch only."""
+        feat, _, _ = self.get_dino_outputs(x, return_depth_layers=False)
+        return feat
+    # ============================================================================================
 
     def pt_forward(self, x, metadata):
         """ Forward pass for point tracking based transformer model.
@@ -484,6 +579,8 @@ class Pointformer(nn.Module):
 
         depth_maps = None
         depth_features = None
+        cls_token = None
+        hidden_states_for_dpt = None
             
         hod_motion_feat = None
         cross_motion_feat = None
@@ -500,7 +597,19 @@ class Pointformer(nn.Module):
                 ).to(x.device)
             else:
                 if self.cfg.MODEL.FEAT_EXTRACTOR == "dino":
-                    feat_to_use = self.get_dino_features(x)
+
+                    # ============================================================================================
+                    use_online_dpt = (
+                        self.cfg.MODEL.USE_DEPTH
+                        and not skip_depth_extractor
+                        and self.depth_wrapper is not None
+                        and self.cfg.MODEL.DEPTH.MODEL == "dpt"
+                    )
+                    feat_to_use, cls_token, hidden_states_for_dpt = self.get_dino_outputs(
+                        x, return_depth_layers=use_online_dpt
+                    )
+                    # ============================================================================================
+
                     if self.cfg.POINT_INFO.USE_CORRELATION:
                         # for ablation study without point tracking module
                         new_metadata = get_points_using_correlation(self.cfg, feat_to_use)
@@ -523,26 +632,24 @@ class Pointformer(nn.Module):
                     depth_maps = metadata['depth_maps'].to(x.device).float()
                     depth_features = metadata['depth_features'].to(x.device).float() if 'depth_features' in metadata else None
                 elif self.depth_wrapper is not None and self.cfg.MODEL.DEPTH.MODEL == "dpt":
-                    # DPT model: use DINO intermediate layers to generate depth
-                    batch_size, num_frames, C, H, W = x.shape
-                    x_flat = x.view(-1, C, H, W)
-                    dino_device = next(self.dino.parameters()).device
-                    x_flat = x_flat.to(device=dino_device, dtype=torch.float32)
-
-                    cls_token = self.feat_dict['dino'][:, 0].unsqueeze(1).to(dino_device)
-                    with torch.autocast('cuda', enabled=False):
-                        hidden_states_for_dpt = self.dino.get_intermediate_layers(
-                            x_flat,
-                            n=[2, 5, 8, 11],
-                            return_class_token=False,
+                # ============================================================================================
+                    if hidden_states_for_dpt is None or cls_token is None:
+                        raise ValueError(
+                            "Online DPT depth requires DINO intermediate layers from the appearance extractor."
                         )
-
-                    depth_maps = self.depth_wrapper.get_dino_depth(
-                        hidden_states_for_dpt,
-                        cls_token,
-                        target_size=(H, W)
-                    )
-                    depth_maps = depth_maps.reshape(batch_size, num_frames, H, W)
+                    batch_size, num_frames, _, H, W = x.shape
+                    hidden_states_for_dpt = [h.detach().float() for h in hidden_states_for_dpt]
+                    cls_token = cls_token.detach().float()
+                # ============================================================================================
+                    with torch.autocast("cuda", enabled=False):
+                        depth_maps = self.depth_wrapper.get_dino_depth(
+                            hidden_states_for_dpt,
+                            cls_token,
+                            target_size=(H, W),
+                        )
+                    depth_maps = depth_maps.reshape(batch_size, num_frames, H, W).detach()
+                    hidden_states_for_dpt = None
+                    cls_token = None
                 elif self.depth_wrapper is not None:
                     depth_maps, _ = self.depth_wrapper.generate_depth_map_batch(x, disparity_to_depth=True)
                 else:
@@ -638,8 +745,9 @@ class Pointformer(nn.Module):
 
             metadata['depth_features'] = depth_features
 
-            # Recompute 3D HOD with actual depth (replaces dataset placeholder)
-            if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
+             # Recompute 3D HOD with actual depth (replaces dataset placeholder)
+            if (self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE
+                and self.inner_module_type == "hod"):
                 preserve_temporal = (self.cfg.POINT_INFO.HOD.PRESERVE_TEMPORAL or
                                      self.cfg.POINT_INFO.HOD.TEMPORAL_PYRAMID)
                 pred_tracks_cpu = metadata['pred_tracks'].cpu().numpy()   # [BS, T, N, 2]
@@ -662,43 +770,68 @@ class Pointformer(nn.Module):
 
                 metadata['hod_feat'] = torch.cat(hod_feats_batch, dim=0).to(x.device)
 
+        point_coords_for_motion = metadata['pred_tracks'].float()
+        if self.cfg.POINT_INFO.POINT_DIM == 3:
+            if self.cfg.MODEL.USE_DEPTH:
+                depth_features = self._resolve_point_depth_features(metadata, depth_maps, x.device)
+                if depth_features is not None:
+                    depth_features_for_motion = self._remap_depth_to_motion_range(depth_features.float())
+                    point_coords_for_motion = torch.cat(
+                        [metadata['pred_tracks'].float(), depth_features_for_motion], dim=-1
+                    )
+                else:
+                    zeros = torch.zeros_like(metadata['pred_tracks'][..., :1], device=x.device)
+                    point_coords_for_motion = torch.cat(
+                        [metadata['pred_tracks'].float(), zeros], dim=-1
+                    )
+            else:
+                zeros = torch.zeros_like(metadata['pred_tracks'][..., :1], device=x.device)
+                point_coords_for_motion = torch.cat(
+                    [metadata['pred_tracks'].float(), zeros], dim=-1
+                )
+                
         if self.cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE:
-            hod_motion_feat = self.hod_motion_module(metadata['hod_feat'].float())
-            # sampled_feat = sampled_feat + hod_motion_feat
+            if self.inner_module_type == "hod":
+                hod_motion_feat = self.hod_motion_module(metadata['hod_feat'].float())
+            else:
+                hod_motion_feat = self.hod_motion_module(
+                    point_coords_for_motion,
+                    metadata['pred_visibility'],
+                )
 
         if self.cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE:
-            if self.cfg.POINT_INFO.POINT_DIM == 2:
+            if self.inter_module_type == "legacy_cross" and self.cfg.POINT_INFO.POINT_DIM == 2:
                 cross_motion_feat = self.cross_motion_module(
                     metadata['pred_tracks'], 
                     metadata['pred_visibility']
                     )
-            elif self.cfg.POINT_INFO.POINT_DIM == 3:
-                # Use depth_features already computed above (on-the-fly) or from metadata (precomputed)
-                if depth_features is None:
-                    if "depth_features" in metadata and metadata["depth_features"] is not None:
-                        depth_features = metadata["depth_features"].to(x.device).float()
-                    elif "depth_maps" in metadata and metadata["depth_maps"] is not None:
-                        _batch_df = []
-                        for b in range(metadata["depth_maps"].shape[0]):
-                            df = sample_depth_at_tracks(
-                                metadata["depth_maps"][b].to(x.device).float(),
-                                metadata['pred_tracks'][b],
-                                metadata['pred_visibility'][b],
-                                device=x.device,
-                            )
-                            _batch_df.append(df)
-                        depth_features = torch.stack(_batch_df, dim=0)
-                    else:
-                        raise ValueError(
-                            "POINT_DIM=3 requires depth_features in metadata or depth_maps in metadata "
-                            "when depth_wrapper is not used."
-                        )
-                point_coords = torch.cat(
-                    [metadata['pred_tracks'].float(), depth_features.float()], dim=-1
+            elif self.inter_module_type == "legacy_cross" and self.cfg.POINT_INFO.POINT_DIM == 3:
+                # Keep legacy_cross 3D behavior aligned with trokens-depth:
+                # use raw depth_features for z (without remapping to [-1, 1]).
+                depth_features_for_legacy = depth_features
+                if depth_features_for_legacy is None:
+                    depth_features_for_legacy = self._resolve_point_depth_features(
+                        metadata,
+                        depth_maps,
+                        x.device,
+                    )
+                if depth_features_for_legacy is None:
+                    raise ValueError(
+                        "POINT_DIM=3 requires depth_features in metadata or depth_maps in metadata "
+                        "when using legacy_cross motion."
+                    )
+                point_coords_for_legacy_cross = torch.cat(
+                    [metadata['pred_tracks'].float(), depth_features_for_legacy.float()], dim=-1
                 )
                 cross_motion_feat = self.cross_motion_module(
-                    point_coords, metadata['pred_visibility'])
-            # sampled_feat = sampled_feat + cross_motion_feat
+                    point_coords_for_legacy_cross, metadata['pred_visibility'])
+            else:
+                node_feat = hod_motion_feat if torch.is_tensor(hod_motion_feat) else None
+                cross_motion_feat = self.cross_motion_module(
+                    point_coords_for_motion,
+                    metadata['pred_visibility'],
+                    node_feat,
+                )
 
         model_device = next(self.parameters()).device
         if torch.is_tensor(sampled_feat):

@@ -26,6 +26,12 @@ from trokens.utils.multigrid import MultigridSchedule
 warnings.filterwarnings('ignore')
 
 
+def build_grad_scaler(enabled):
+    """Create a CUDA GradScaler compatible with old and new PyTorch AMP APIs."""
+    if hasattr(torch.amp, "GradScaler"):
+        return torch.amp.GradScaler("cuda", enabled=enabled)
+    return torch.cuda.amp.GradScaler(enabled=enabled)
+
 def wandb_init_dict(cfg_node):
     """Convert a config node to dictionary.
     """
@@ -530,7 +536,7 @@ def train_few_shot(cfg, args, wandb_run=None):
     # Construct the optimizer.
     optimizer = optim.construct_optimizer(model, cfg)
     # Create a GradScaler for mixed precision training
-    scaler = torch.amp.GradScaler('cuda', enabled=cfg.TRAIN.MIXED_PRECISION)
+    scaler = build_grad_scaler(cfg.TRAIN.MIXED_PRECISION)
 
     # Load a checkpoint to resume training if applicable.
     # start_epoch = cu.load_train_checkpoint(

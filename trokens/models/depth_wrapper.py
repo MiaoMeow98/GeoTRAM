@@ -44,14 +44,41 @@ class DepthWrapper:
         self.device = config_dict.get("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
         logger.info(f"Initializing DepthWrapper with model: {self.model_name} on device: {self.device}")
         if self.model_name == "dpt":
+            checkpoint_path = config_dict.get("CHECKPOINT_PATH", None)
+            hf_model_id = config_dict.get("HF_MODEL_ID", "facebook/dpt-dinov2-base-nyu")
+            hf_local_files_only = config_dict.get("HF_LOCAL_FILES_ONLY", True)
+            pretrained_source = hf_model_id
+            if checkpoint_path and os.path.exists(checkpoint_path):
+                checkpoint_path = Path(checkpoint_path)
+                # Only treat a local path as a DPT source if it looks like a HF model dir
+                # or a direct weight file. This avoids confusing the VDA checkpoint folder
+                # with the DPT model path during benchmarking.
+                is_hf_model_dir = checkpoint_path.is_dir() and (
+                    (checkpoint_path / "config.json").exists()
+                    and (
+                        (checkpoint_path / "model.safetensors").exists()
+                        or (checkpoint_path / "pytorch_model.bin").exists()
+                    )
+                )
+                is_weight_file = checkpoint_path.is_file()
+                if is_hf_model_dir or is_weight_file:
+                    pretrained_source = str(checkpoint_path)
             dpt_model = DPTForDepthEstimation.from_pretrained(
-                "facebook/dpt-dinov2-base-nyu"
-            ) #For now this is hard coded. We have to make it configurable to work with different models. 
+                pretrained_source,
+                local_files_only=hf_local_files_only,
+            )
             self.depth_neck = dpt_model.neck
             self.depth_head = dpt_model.head
             self.depth_neck.to(self.device)
             self.depth_head.to(self.device) 
+            self.depth_neck.eval()
             self.depth_head.eval()
+            
+            # Disable gradients for depth models
+            for param in self.depth_neck.parameters():
+                param.requires_grad = False
+            for param in self.depth_head.parameters():
+                param.requires_grad = False
         else:
             self.encoder = config_dict.get("ENCODER", "vitl")
             self.input_size = config_dict.get("INPUT_SIZE", 518)
@@ -91,6 +118,11 @@ class DepthWrapper:
         state_dict = torch.load(checkpoint_path, map_location="cpu")
         self.video_depth_anything.load_state_dict(state_dict, strict=True)
         self.video_depth_anything = self.video_depth_anything.to(self.device).eval()
+        
+        # Disable gradients for video depth model
+        for param in self.video_depth_anything.parameters():
+            param.requires_grad = False
+            
         logger.info(f"Depth model initialized on device: {self.device}")
 
     def _disparity_to_depth(self, disparity_map, eps=1e-06, normalize_depth=True, max_range_ratio=100.0):
@@ -129,6 +161,9 @@ class DepthWrapper:
             range_ratio = torch.clamp(d_max / (d_min + eps), max=max_range_ratio)
             d_min_adj = (d_max / range_ratio).view(batch_size, 1, 1, 1)
             d_max_adj = d_max.view(batch_size, 1, 1, 1)
+            
+            # Delete intermediate tensors to free GPU memory
+            del d_min, d_max, range_ratio
         else:
             d_min = _safe_quantile(disp.reshape(-1), 0.02)
             d_max = _safe_quantile(disp.reshape(-1), 0.98)
@@ -136,9 +171,14 @@ class DepthWrapper:
             range_ratio = torch.clamp(d_max / (d_min + eps), max=max_range_ratio)
             d_min_adj = d_max / range_ratio
             d_max_adj = d_max
+            
+            del d_min, d_max, range_ratio
 
         disp_clamped = torch.clamp(disp, min=d_min_adj, max=d_max_adj)
         depth = 1.0 / torch.clamp(disp_clamped, min=eps)
+        
+        # Delete temporary tensors
+        del disp, disp_clamped, d_min_adj, d_max_adj
 
         if normalize_depth:
             if batched:
@@ -149,13 +189,16 @@ class DepthWrapper:
                 depth_max = flat_depth.max(dim=1, keepdim=True).values.view(
                     batch_size, 1, 1, 1
                 )
+                del flat_depth
             else:
                 depth_min = depth.min()
                 depth_max = depth.max()
             depth = (depth - depth_min) / (depth_max - depth_min + eps)
+            del depth_min, depth_max
 
         # Remap [0,1] → [-1,1] to match xy track normalization range
         depth = 2.0 * depth - 1.0
+        torch.cuda.empty_cache()
 
         return depth
 
@@ -245,26 +288,39 @@ class DepthWrapper:
         ]
 
         patch_h = patch_w = 16
-        neck_out = self.depth_neck(hidden_states_for_dpt, patch_h, patch_w)
+        
+        with torch.no_grad():
+            neck_out = self.depth_neck(hidden_states_for_dpt, patch_h, patch_w)
+        
         batch = neck_out[0].shape[0]
 
         depth_maps = []
         chunk_size = 8
         for i in range(0, batch, chunk_size):
             # Slice each element in the list
-            chunk = [h[i:i+chunk_size] for h in neck_out]
-            depth_chunk = self.depth_head(chunk)
-            if isinstance(depth_chunk, list):
-                depth_chunk = depth_chunk[0]
-            depth_chunk = F.interpolate(
-                depth_chunk.unsqueeze(1),
-                size=target_size,
-                mode='bilinear',
-                align_corners=False
-            ).squeeze(1)
-            depth_maps.append(depth_chunk)
+            with torch.no_grad():
+                chunk = [h[i:i+chunk_size] for h in neck_out]
+                depth_chunk = self.depth_head(chunk)
+                if isinstance(depth_chunk, list):
+                    depth_chunk = depth_chunk[0]
+                depth_chunk = F.interpolate(
+                    depth_chunk.unsqueeze(1),
+                    size=target_size,
+                    mode='bilinear',
+                    align_corners=False
+                ).squeeze(1)
+                # Move to CPU immediately to free GPU memory
+                depth_maps.append(depth_chunk.cpu())
+            
+            # Explicit cleanup after each chunk
+            del chunk
+            torch.cuda.empty_cache()
 
-        depth_maps = torch.cat(depth_maps, dim=0)  # [B*T, H, W]
+        depth_maps = torch.cat(depth_maps, dim=0).to(self.device)  # [B*T, H, W]
+        
+        # Delete large intermediate tensors
+        del hidden_states_for_dpt, neck_out
+        torch.cuda.empty_cache()
 
         return depth_maps
 
@@ -287,35 +343,47 @@ class DepthWrapper:
         _,  T_tracks,  N, _ = pred_tracks.shape
         assert T == T_tracks, f"Time dimension mismatch: {T} vs {T_tracks}"
         
-        px_offsets = torch.linspace(
-            -(P - 1) / 2, (P - 1) / 2, P,
-            device=depth_maps.device, dtype=depth_maps.dtype
-        )
-        ox = px_offsets * (2.0 / (W - 1))
-        oy = px_offsets * (2.0 / (H - 1))
-        grid_y, grid_x = torch.meshgrid(oy, ox, indexing='ij')           # (P, P)
-        patch_offsets  = torch.stack([grid_x, grid_y], dim=-1)           # (P, P, 2)
-        patch_offsets  = patch_offsets.reshape(1, 1, 1, P * P, 2)        # (1,1,1,P*P,2)
+        with torch.no_grad():
+            px_offsets = torch.linspace(
+                -(P - 1) / 2, (P - 1) / 2, P,
+                device=depth_maps.device, dtype=depth_maps.dtype
+            )
+            ox = px_offsets * (2.0 / (W - 1))
+            oy = px_offsets * (2.0 / (H - 1))
+            grid_y, grid_x = torch.meshgrid(oy, ox, indexing='ij')           # (P, P)
+            patch_offsets  = torch.stack([grid_x, grid_y], dim=-1)           # (P, P, 2)
+            patch_offsets  = patch_offsets.reshape(1, 1, 1, P * P, 2)        # (1,1,1,P*P,2)
+            
+            # Delete intermediate grid tensors
+            del grid_y, grid_x, ox, oy, px_offsets
+            
+            centres = pred_tracks.unsqueeze(-2)                              # (B,T,N,1,2)
+            grid    = centres + patch_offsets                                # (B,T,N,P*P,2)
+            
+            del centres, patch_offsets
+            
+            # Could be changed? we can comment on this, but now layout depth features to resemble DINO patch like features
+            depth_maps = rearrange(depth_maps, 'b t h w -> (b t) 1 h w') # [T*N, 1, H, W]
+            pred_tracks_reshaped = pred_tracks.view(bs * T, -1, 1, 2) #(T*N, N, 1, 2)
+            grid_pt = rearrange(grid, 'b t n pp c -> (b t) n pp c') #(T*N, N, P*P, 2)
+            
+            del grid
+            
+            # Sample depth at tracked locations using grid
+            sampled_depth = F.grid_sample(
+                depth_maps, # [T*N, 1, H, W]
+                grid_pt,  #(T*N, N, P*P, 2)
+                align_corners=True,
+                mode=self.feat_extract_mode,
+                padding_mode='zeros'
+            ) # [T*N, 1, N, P*P]
+            
+            del depth_maps, grid_pt, pred_tracks_reshaped
+            
+            sampled_depth = sampled_depth.squeeze(1) # [T*N, N, P*P]
+            sampled_depth = rearrange(sampled_depth, '(b t) n pp -> b t n pp', b=bs, t=T) # [BS, T, N, P*P]
         
-        centres = pred_tracks.unsqueeze(-2)                              # (B,T,N,1,2)
-        grid    = centres + patch_offsets                                # (B,T,N,P*P,2)
-        
-        # Could be changed? we can comment on this, but now layout depth features to resemble DINO patch like features
-        depth_maps = rearrange(depth_maps, 'b t h w -> (b t) 1 h w') # [T*N, 1, H, W]
-        pred_tracks = pred_tracks.view(bs * T, -1, 1, 2) #(T*N, N, 1, 2)
-        grid_pt = rearrange(grid, 'b t n pp c -> (b t) n pp c') #(T*N, N, P*P, 2)
-        
-        # Sample depth at tracked locations using grid
-        sampled_depth = F.grid_sample(
-            depth_maps, # [T*N, 1, H, W]
-            grid_pt,  #(T*N, N, P*P, 2)
-            align_corners=True,
-            mode=self.feat_extract_mode,
-            padding_mode='zeros'
-        ) # [T*N, 1, N, P*P]
-        
-        sampled_depth = sampled_depth.squeeze(1) # [T*N, N, P*P]
-        sampled_depth = rearrange(sampled_depth, '(b t) n pp -> b t n pp', b=bs, t=T) # [BS, T, N, P*P]
+        torch.cuda.empty_cache()
         return sampled_depth # [B,T,N,P*P]
 
     def sample_depth_at_tracks(self, depth_maps, pred_tracks, pred_visibility):

@@ -16,11 +16,6 @@ nvidia-smi
 
 cd /home/s3758869/trokens-depth
 
-# config, dataset, exp
-export CONFIG_TO_USE=configs/trokens/hmdb51/baseline.yaml
-export DATASET=HMDB51
-export EXP_NAME=baseline
-
 # Configure HTTP proxy necessary for HPC internet connection
 export HTTP_PROXY=http://proxy.utwente.nl:3128
 export HTTPS_PROXY=http://proxy.utwente.nl:3128

@@ -60,6 +60,9 @@ _C.TRAIN.CHECKPOINT_REPLACE_NAME_PATTERN = []
 # If True, use FP16 for activations
 _C.TRAIN.MIXED_PRECISION = False
 
+# Number of mini-batches/episodes to accumulate before each optimizer step.
+_C.TRAIN.GRAD_ACCUM_STEPS = 1
+
 
 _C.TRAIN.VAL_ONLY = False
 _C.TRAIN.NO_FWD_PASS = False
@@ -186,7 +189,7 @@ _C.MODEL.HEAD_ACT = "softmax"
 _C.MODEL.LOAD_IN_PRETRAIN = ""
 
 _C.MODEL.FEAT_EXTRACTOR = 'dino'
-_C.MODEL.DINO_CONFIG = 'dinov2_vits14'
+_C.MODEL.DINO_CONFIG = 'dinov2_vitb14'
 
 _C.MODEL.EXTRACTOR_LAYER = ''
 _C.MODEL.TRAIN_BACKBONE = False
@@ -230,6 +233,8 @@ _C.MODEL.DEPTH.FOCAL_LENGTH_Y = 470.4
 
 # Checkpoint path for depth model
 _C.MODEL.DEPTH.CHECKPOINT_PATH = None
+_C.MODEL.DEPTH.HF_MODEL_ID = "facebook/dpt-dinov2-base-nyu"
+_C.MODEL.DEPTH.HF_LOCAL_FILES_ONLY = True
 _C.MODEL.DEPTH.FEAT_EXTRACT_MODE = 'nearest'
 
 # ---------------------------------------------------------------------------- #
@@ -328,8 +333,23 @@ _C.MF.RANDOM_POINTS = False
 # Fusion options
 # -----------------------------------------------------------------------------
 _C.MODEL.FUSION = CfgNode()
-_C.MODEL.FUSION.TYPE = "add"  # 'concat', 'add'
+_C.MODEL.FUSION.TYPE = "add"  # 'concat', 'add', 'cross_fusion', 'self_cross_attention', 'self_attention'
 _C.MODEL.FUSION.OUTPUT_DIM = None # if none, determined by fusion type  
+_C.MODEL.FUSION.SELF_ATTENTION_NUM_HEADS = 4
+_C.MODEL.FUSION.SELF_ATTENTION_DROPOUT_RATE = 0.0
+_C.MODEL.FUSION.SELF_ATTENTION_USE_FFN = False
+_C.MODEL.FUSION.SELF_ATTENTION_USE_POS_ENCODING = False
+_C.MODEL.FUSION.SELF_ATTENTION_POS_ENCODING_TYPE = "fixed"
+_C.MODEL.FUSION.SELF_ATTENTION_ACROSS_DIM = "spatial"  # "spatial" or "temporal"
+_C.MODEL.FUSION.SELF_ATTENTION_POS_ENCODING_ACROSS_DIM = "same"  # "same", "spatial", "temporal", or "both"
+_C.MODEL.FUSION.CROSS_ATTENTION_NUM_HEADS = 4  
+_C.MODEL.FUSION.CROSS_ATTENTION_NUM_LAYERS = 2  
+_C.MODEL.FUSION.CROSS_ATTENTION_USE_FFN = False
+_C.MODEL.FUSION.CROSS_ATTENTION_ALONG_DIM = "spatial"
+_C.MODEL.FUSION.GATED_FUSION_HIDDEN_DIM = 128
+_C.MODEL.FUSION.GATED_FUSION_OUTPUT_DIM = 768
+_C.MODEL.FUSION.FINAL_FUSION_TYPE = 'concat' # 'concat' or 'gated_softmax_fusion'
+_C.MODEL.FUSION.SELF_CROSS_ATTENTION_USE_FFN = False
 
 # -----------------------------------------------------------------------------
 # Data options
