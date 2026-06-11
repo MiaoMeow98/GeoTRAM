@@ -1,5 +1,6 @@
 TASK: few_shot
 NUM_GPUS: 1
+DEBUG: True
 FEW_SHOT:
   N_WAY: 5
   K_SHOT: 1  
