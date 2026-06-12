@@ -38,7 +38,7 @@ class Finegym(BaseDataset):
         self.dataset_df.rename(columns={'id': 'vid_id'}, inplace=True)
         self.dataset_df['feat_base_name'] = self.dataset_df['vid_id'] + '.pkl'
         self.dataset_df['vid_base_path'] = self.dataset_df['vid_id'].apply(
-                                    lambda x: os.path.join('videos', x + '.mp4'))
+                                    lambda x: x + '.mp4')
 
         if self.cfg.TASK == 'few_shot':
             self.dataset_df['video_path'] = self.dataset_df['vid_base_path'].apply(
@@ -57,9 +57,11 @@ class Finegym(BaseDataset):
         self._path_to_videos = []
         self.split_df['feat_path'] = self.split_df['feat_base_name'].apply(
                                 lambda x: os.path.join(self.base_feature_path, x))
+        self.split_df.to_json('/home/s2913879/mml-project/logs/finegym_split_df.json', orient='records', lines=True)
         original_len = len(self.split_df)
+        print(f'First paths: {self.split_df["feat_path"][0]}')
         self.split_df = self.split_df[
             self.split_df['feat_path'].apply(os.path.exists)].reset_index(drop=True)
         new_len = len(self.split_df)
-        assert new_len > 0.95 * original_len, "Some features are missing"
+        assert new_len > 0.95 * original_len, f"Some features are missing. Original len: {original_len}, new len: {new_len}"
         self._make_final_lists()
