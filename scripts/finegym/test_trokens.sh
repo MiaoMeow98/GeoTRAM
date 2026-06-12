@@ -15,6 +15,8 @@ conda activate trokens
 nvidia-smi
 
 cd /home/s3758869/trokens-depth
+export CONFIG_TO_USE=${CONFIG_TO_USE:-configs/trokens/finegym.yaml}
+export EXP_NAME=${EXP_NAME:-FINEGYM_baseline_5way_1shot}
 
 # Configure HTTP proxy necessary for HPC internet connection
 export HTTP_PROXY=http://proxy.utwente.nl:3128
@@ -25,8 +27,8 @@ export https_proxy=http://proxy.utwente.nl:3128
 # Path to store PyTorch models and weights
 export TORCH_HOME=../models
 
-export TROKENS_PT_DATA=${TROKENS_PT_DATA:-/home/s3758869/trokens-depth/data_links/finegym}
-export DATA_DIR=${DATA_DIR:-/home/s3758869/trokens-depth/data_links/finegym/video_data}
+export TROKENS_PT_DATA=${TROKENS_PT_DATA:-/home/s3758869/trokens-depth/data_links/FineGym_fixed}
+export DATA_DIR=${DATA_DIR:-/home/s3758869/trokens-depth/data_links/FineGym_fixed/video_data}
 
 export TRAIN_OUTPUT_DIR=${TRAIN_OUTPUT_DIR:-/home/s3758869/trokens-depth/results/$CONFIG_TO_USE/$EXP_NAME}
 export BEST_CHECKPOINT=${BEST_CHECKPOINT:-$TRAIN_OUTPUT_DIR/checkpoints/checkpoint_best.pyth}

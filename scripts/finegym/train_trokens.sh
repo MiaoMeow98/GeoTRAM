@@ -6,7 +6,7 @@
 #SBATCH --time=40:00:00
 #SBATCH --constraint="a40|a100|l40|l40s|h200nvl|rtx6000pro"
 #SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/finegym_trokens_train_1shot_%j.out
-#SBATCH --partition=main,dmb,students,main-gpu
+#SBATCH --partition=main,students,main-gpu,dmb
 
 set -euo pipefail
 
@@ -39,8 +39,8 @@ export PYTORCH_ALLOC_CONF=expandable_segments:True
 # Path to store PyTorch models and weights
 export TORCH_HOME=../models
 
-export TROKENS_PT_DATA=${TROKENS_PT_DATA:-/home/s3758869/trokens-depth/data_links/finegym}
-export DATA_DIR=${DATA_DIR:-/home/s3758869/trokens-depth/data_links/finegym/video_data}
+export TROKENS_PT_DATA=${TROKENS_PT_DATA:-/home/s3758869/trokens-depth/data_links/FineGym_fixed}
+export DATA_DIR=${DATA_DIR:-/home/s3758869/trokens-depth/data_links/FineGym_fixed/video_data}
 
 export OUTPUT_DIR=${OUTPUT_DIR:-./results/$CONFIG_TO_USE/$EXP_NAME}
 mkdir -p $OUTPUT_DIR
