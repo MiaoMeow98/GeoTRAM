@@ -429,7 +429,17 @@ class Pointformer(nn.Module):
         if depth_features is None:
             return None
         return 2.0 * depth_features - 1.0
-    
+
+    def _gem_pool_tokens(self, tokens, dim=1, normalize=False, eps=1e-6):
+        """Apply GeM pooling over a token dimension."""
+        p = self.cfg.MODEL.GEM_POOLING_P
+        if p <= 0:
+            raise ValueError("MODEL.GEM_POOLING_P must be > 0.")
+        pooled = tokens.clamp(min=eps).pow(p).mean(dim=dim).pow(1.0 / p)
+        if normalize:
+            pooled = F.normalize(pooled, p=2, dim=-1)
+        return pooled
+
     # ============================================================================================
     def get_dino_outputs(self, x, return_depth_layers=False):
         """Run DINO once and optionally return intermediate layers for DPT."""
@@ -456,7 +466,14 @@ class Pointformer(nn.Module):
         if return_depth_layers:
             hidden_states_for_dpt = [patch_tokens for patch_tokens, _ in dino_outputs]
             feat = hidden_states_for_dpt[-1]
-            cls_token = dino_outputs[-1][1].unsqueeze(1).to(dino_device)
+            if not self.cfg.MODEL.GEM_POOLING_AS_CLS:
+                cls_token = dino_outputs[-1][1].unsqueeze(1).to(dino_device)
+            else:
+                cls_token = self._gem_pool_tokens(
+                    feat,
+                    dim=1,
+                    normalize=True,
+                ).unsqueeze(1).to(dino_device)
         else:
             hidden_states_for_dpt = None
             cls_token = None
@@ -528,12 +545,14 @@ class Pointformer(nn.Module):
             x = self.norm(x)
             if self.cfg.MODEL.USE_CLS_TOKEN:
                 cls_x, patch_x = x[:, 0], x[:, 1:]
-                if self.cfg.MODEL.USE_PATCH_AS_CLS:
-                    cls_x = patch_x.mean(dim=1)
             else:
-                # If cls token is not ued, for now using global average pooling
-                cls_x = x.mean(dim=1)
+                cls_x = None
                 patch_x = x
+
+            if self.cfg.MODEL.GEM_POOLING_AS_CLS:
+                cls_x = self._gem_pool_tokens(patch_x, dim=1)
+            elif self.cfg.MODEL.USE_PATCH_AS_CLS or cls_x is None:
+                cls_x = patch_x.mean(dim=1)
 
             cls_x = self.pre_logits(cls_x)
             # Taking the patch tokens back to the input shape
@@ -806,7 +825,6 @@ class Pointformer(nn.Module):
                     metadata['pred_visibility']
                     )
             elif self.inter_module_type == "legacy_cross" and self.cfg.POINT_INFO.POINT_DIM == 3:
-                # Keep legacy_cross 3D behavior aligned with trokens-depth:
                 # use raw depth_features for z (without remapping to [-1, 1]).
                 depth_features_for_legacy = depth_features
                 if depth_features_for_legacy is None:

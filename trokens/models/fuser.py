@@ -173,6 +173,8 @@ class FusionModule(nn.Module):
                     self.output_dim += hod_motion_feat_dim
                 if use_cross_motion_module:
                     self.output_dim += cross_motion_feat_dim
+            elif self.final_fusion_type == 'add':
+                self.output_dim = semantic_feat_dim
             elif self.final_fusion_type == 'gated_softmax_fusion':
                 self._init_gated_softmax_fusion(semantic_feat_dim, semantic_feat_dim, hod_motion_feat_dim, cross_motion_feat_dim, gated_fusion_hidden_dim, gated_fusion_output_dim)
                 self.output_dim = gated_fusion_output_dim
@@ -691,6 +693,13 @@ class FusionModule(nn.Module):
             )
         elif self.final_fusion_type == 'gated_softmax_fusion':
             return self._gated_softmax_fusion(
+                modality_to_cross_attended.get("semantic", None),
+                modality_to_cross_attended.get("depth", None),
+                modality_to_cross_attended.get("hod_motion", None),
+                modality_to_cross_attended.get("cross_motion", None)
+            )
+        elif self.final_fusion_type == 'add':
+            return self._add_fusion(
                 modality_to_cross_attended.get("semantic", None),
                 modality_to_cross_attended.get("depth", None),
                 modality_to_cross_attended.get("hod_motion", None),

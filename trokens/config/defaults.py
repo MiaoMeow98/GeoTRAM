@@ -158,6 +158,8 @@ _C.MODEL = CfgNode()
 _C.MODEL.ARCH = "slowfast"
 _C.MODEL.USE_CLS_TOKEN = True
 _C.MODEL.USE_PATCH_AS_CLS = False
+_C.MODEL.GEM_POOLING_AS_CLS = False
+_C.MODEL.GEM_POOLING_P = 3.0
 
 # Model name
 _C.MODEL.MODEL_NAME = "SlowFast"

@@ -45,23 +45,6 @@ def wandb_init_dict(cfg_node):
 
 logger = logging.get_logger(__name__)
 
-def count_parameters(model):
-    """Count the number of parameters in the model.
-
-    Args:
-        model (torch.nn.Module): The model
-
-    """
-    count = 0
-    for name, param in model.named_parameters():
-        if param.requires_grad:
-            if 'dino' in name or 'resnet' in name:
-                print(name)
-                continue
-            count += param.numel()
-    return count
-
-
 # pylint: disable=line-too-long
 def process_patch_tokens(cfg, support_tokens, query_tokens):
     """
@@ -107,10 +90,6 @@ def process_patch_tokens(cfg, support_tokens, query_tokens):
     elif cfg.FEW_SHOT.DIST_NORM == 'max_sub':
         max_dist = dist_logits.max(dim=1, keepdim=True)[0]
         dist_logits = max_dist - dist_logits
-
-
-
-
     return - dist_logits
 
 def cos_sim(x, y, epsilon=0.01):
