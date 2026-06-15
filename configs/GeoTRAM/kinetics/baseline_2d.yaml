@@ -81,7 +81,7 @@ MODEL:
   VIT_TYPE: None
   RESNET_TYPE:
     None
-  USE_DEPTH: True
+  USE_DEPTH: False
   USE_PRECOMPUTED_DEPTH: False
   DEPTH:
     MODEL : "dpt" # 'dpt' or 'video_depth_anything'
@@ -91,13 +91,24 @@ MODEL:
     FP32: False  # Use FP32 precision (default: FP16 for memory efficiency)
     IS_METRICS: False # Use metric depth variant
   DEPTH_EMBEDDER:
-    INPUT_DEPTH_MAP_DIM: 256 # P*P
-    OUTPUT_DEPTH_EMBED_DIM: 64 # depth_embed_dim, for additive fusion we will project this embedding to dino_dim to match dimension
+    INPUT_DEPTH_MAP_DIM: 256 
+    OUTPUT_DEPTH_EMBED_DIM: 64 
   FUSION:
-    TYPE: add  # 'concat', 'add'
+    TYPE: add
     OUTPUT_DIM: None # if none, determined by fusion type
     CROSS_ATTENTION_NUM_HEADS : 4
     CROSS_ATTENTION_NUM_LAYERS : 1
+  MOTION_MODULE:
+    USE_HOD_MOTION_MODULE: True
+    USE_CROSS_MOTION_MODULE: True
+    INNER_MODULE_TYPE: hod
+    INTER_MODULE_TYPE: legacy_cross
+    INNER_HIDDEN_DIM: 128
+    INTER_HIDDEN_DIM: 128
+    INNER_KERNEL_SIZE: 3
+    K_NEIGHBORS: 8
+    DROPOUT: 0.1
+    SMOOTH_Z: True
 TEST:
   ENABLE: True
   DATASET: K400
