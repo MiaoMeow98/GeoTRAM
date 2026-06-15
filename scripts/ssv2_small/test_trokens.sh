@@ -40,10 +40,6 @@ export DATA_DIR=/home/s3544648/mml/trokens-depth/precompute_output/ssv2_small
 export TRAIN_OUTPUT_DIR=${TRAIN_OUTPUT_DIR:-/home/s3758869/trokens-depth/results/$CONFIG_TO_USE/$EXP_NAME}
 export BEST_CHECKPOINT=${BEST_CHECKPOINT:-$TRAIN_OUTPUT_DIR/checkpoints/checkpoint_best.pyth}
 
-if [[ ! -f $BEST_CHECKPOINT ]]; then
-	echo "Best checkpoint not found: $BEST_CHECKPOINT" >&2
-	exit 1
-fi
 
 export NUM_GPUS=1
 export NUM_WORKERS=8

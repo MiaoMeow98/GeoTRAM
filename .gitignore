@@ -45,4 +45,5 @@ scripts/disparity_to_depth.sh
 results
 tools/benchmark_fps.py
 tools/configs_to_benchmark.txt
-data_links/*
+data_links
+models
