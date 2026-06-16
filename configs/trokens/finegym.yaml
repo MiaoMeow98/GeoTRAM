@@ -1,5 +1,6 @@
 TASK: few_shot
 NUM_GPUS: 1
+DEBUG: True
 FEW_SHOT:
   N_WAY: 5
   K_SHOT: 1  
@@ -76,14 +77,32 @@ MODEL:
   VIT_TYPE: None
   RESNET_TYPE:
     None
-  USE_DEPTH: False # Set to True to enable depth-feature fusion
+  USE_DEPTH: False # Keep FineGym baseline strictly 2D; no on-the-fly depth.
+  USE_PRECOMPUTED_DEPTH: False
   DEPTH:
-    # VideoDepthAnything model configuration
-    ENCODER: "vitl" # "vits", "vitb", "vitl"
-    INPUT_SIZE: 518 # Input resolution 
-    MAX_RES: 1280 # Maximum resolution
-    FP32: False  # Use FP32 precision (default: FP16 for memory efficiency)
-    IS_METRICS: False # Use metric depth variant
+    MODEL: "dpt"
+    ENCODER: "vitb"
+    INPUT_SIZE: 518
+    MAX_RES: 1280
+    FP32: False
+    IS_METRICS: False
+  DEPTH_EMBEDDER:
+    INPUT_DEPTH_MAP_DIM: 256
+    OUTPUT_DEPTH_EMBED_DIM: 32
+  FUSION:
+    TYPE: add
+    OUTPUT_DIM: None
+  MOTION_MODULE:
+    USE_HOD_MOTION_MODULE: True
+    USE_CROSS_MOTION_MODULE: True
+    INNER_MODULE_TYPE: hod # Now is changed to new motion modeling method, or choose original inner motion replacing with "hod"
+    INTER_MODULE_TYPE: legacy_cross # Now is changed to new motion modeling method, or choose original inter motion replacing with "legacy_cross"
+    INNER_HIDDEN_DIM: 128
+    INTER_HIDDEN_DIM: 128
+    INNER_KERNEL_SIZE: 3
+    K_NEIGHBORS: 8
+    DROPOUT: 0.1
+    SMOOTH_Z: True
 TEST:
   ENABLE: True
   DATASET: FINEGYM
@@ -91,7 +110,6 @@ TEST:
 DATA_LOADER:
   NUM_WORKERS: 4
   PIN_MEMORY: True
-
 
 
 
