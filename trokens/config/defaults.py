@@ -352,6 +352,7 @@ _C.MODEL.FUSION.GATED_FUSION_HIDDEN_DIM = 128
 _C.MODEL.FUSION.GATED_FUSION_OUTPUT_DIM = 768
 _C.MODEL.FUSION.FINAL_FUSION_TYPE = 'concat' # 'concat' or 'gated_softmax_fusion'
 _C.MODEL.FUSION.SELF_CROSS_ATTENTION_USE_FFN = False
+_C.MODEL.FUSION.SEMANTIC_FUSION_DIM = 0
 
 # -----------------------------------------------------------------------------
 # Data options
