@@ -91,6 +91,7 @@ def add_custom_config(cfg):
     cfg.MODEL.MOTION_MODULE.K_NEIGHBORS = 8
     cfg.MODEL.MOTION_MODULE.DROPOUT = 0.1
     cfg.MODEL.MOTION_MODULE.SMOOTH_Z = True
+    # 0 = use embed_dim (768); e.g. 384 for compressed motion output
     cfg.MODEL.MOTION_MODULE.OUT_FEATURE_DIM = 0
     cfg.MODEL.APPEARANCE_MODULE_DISABLE = False
 
@@ -130,6 +131,8 @@ def add_custom_config(cfg):
     cfg.MODEL.FUSION.GATED_FUSION_OUTPUT_DIM = 768
     cfg.MODEL.FUSION.FINAL_FUSION_TYPE = 'concat'
     cfg.MODEL.FUSION.SELF_CROSS_ATTENTION_USE_FFN = False
+    # 0 = use dino_feat_size (768); e.g. 600 before fusion self-attention
+    cfg.MODEL.FUSION.SEMANTIC_FUSION_DIM = 0
     
     
     return cfg
