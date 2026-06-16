@@ -14,7 +14,7 @@ def add_custom_config(cfg):
     cfg.WANDB.PROJECT = 'trokens'
     cfg.WANDB.ENTITY = 'act_seg_pi_umd'
     cfg.WANDB.ID = ''
-    cfg.WANDB.EXP_NAME = ''
+     cfg.WANDB.EXP_NAME = ''
 
     # few shot config
     cfg.FEW_SHOT = CfgNode()
@@ -91,6 +91,7 @@ def add_custom_config(cfg):
     cfg.MODEL.MOTION_MODULE.K_NEIGHBORS = 8
     cfg.MODEL.MOTION_MODULE.DROPOUT = 0.1
     cfg.MODEL.MOTION_MODULE.SMOOTH_Z = True
+    cfg.MODEL.MOTION_MODULE.OUT_FEATURE_DIM = 0
     cfg.MODEL.APPEARANCE_MODULE_DISABLE = False
 
     # depth config
