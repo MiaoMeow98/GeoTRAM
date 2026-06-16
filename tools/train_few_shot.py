@@ -181,11 +181,10 @@ def process_patch_tokens(cfg, patch_support_query_dict):
     query_tokens = patch_support_query_dict['query_preds']
 
     frame_logits = _process_patch_tokens_frame(cfg, support_proto, query_tokens)
-
     if mode == 'frame_proto':
         return frame_logits
 
-    support_raw = patch_support_query_dict['support_raw_preds'] # support sample embedding before transforming into prototype
+    support_raw = patch_support_query_dict['support_raw_preds']
     support_raw_batch_labels = patch_support_query_dict['support_raw_batch_labels']
     class_order = patch_support_query_dict['support_batch_labels']
     traj_logits = _process_patch_tokens_traj_instance(
@@ -195,7 +194,6 @@ def process_patch_tokens(cfg, patch_support_query_dict):
         support_raw_batch_labels,
         class_order,
     )
-
     if mode == 'traj_instance':
         return traj_logits
     if mode == 'dual':
@@ -270,7 +268,6 @@ def conv_fp16(inputs):
     """Convert to float 16
     """
     return np.float16(np.around(inputs, 4))
-
 
 
 def train_epoch(
