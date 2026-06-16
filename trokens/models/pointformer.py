@@ -106,16 +106,33 @@ class Pointformer(nn.Module):
                 feat_dim = _get_hod_base_dim(cfg)
         else:
             feat_dim = 0
-            
+
+        # =============================================================================
+        self.motion_out_dim = (
+            cfg.MODEL.MOTION_MODULE.OUT_FEATURE_DIM or self.embed_dim
+        )
+        self.semantic_fusion_dim = (
+            cfg.MODEL.FUSION.SEMANTIC_FUSION_DIM or self.dino_feat_size
+        )
+        if self.semantic_fusion_dim != self.dino_feat_size:
+            self.semantic_proj = nn.Sequential(
+                nn.LayerNorm(self.dino_feat_size),
+                nn.Linear(self.dino_feat_size, self.semantic_fusion_dim),
+                nn.GELU(),
+            )
+        else:
+            self.semantic_proj = nn.Identity()
+        # =============================================================================
+        
         self.fusion_module = FusionModule(
             fusion_type= cfg.MODEL.FUSION.TYPE,
-            semantic_feat_dim = self.dino_feat_size,
+            semantic_feat_dim = self.semantic_fusion_dim
             use_depth = cfg.MODEL.USE_DEPTH,
             depth_emb_dim= cfg.MODEL.DEPTH_EMBEDDER.OUTPUT_DEPTH_EMBED_DIM,
             use_hod_motion_module= cfg.MODEL.MOTION_MODULE.USE_HOD_MOTION_MODULE,
-            hod_motion_feat_dim= self.embed_dim,
+            hod_motion_feat_dim= self.motion_out_dim,
             use_cross_motion_module= cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE,
-            cross_motion_feat_dim= self.embed_dim,
+            cross_motion_feat_dim= self.motion_out_dim,
             output_dim= cfg.MODEL.FUSION.OUTPUT_DIM,
             self_attention_num_heads=cfg.MODEL.FUSION.SELF_ATTENTION_NUM_HEADS,
             self_attention_dropout_rate=cfg.MODEL.FUSION.SELF_ATTENTION_DROPOUT_RATE,
