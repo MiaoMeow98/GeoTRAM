@@ -150,7 +150,13 @@ class Pointformer(nn.Module):
             final_fusion_type=cfg.MODEL.FUSION.FINAL_FUSION_TYPE,
             self_cross_attention_use_ffn=cfg.MODEL.FUSION.SELF_CROSS_ATTENTION_USE_FFN,
         ).to(device)
-                
+
+        print(
+            f"Semantic fusion dim: {self.semantic_fusion_dim}, "
+            f"Motion out dim: {self.motion_out_dim}, "
+            f"trajectory dim: {self.fusion_module.output_dim}"
+        )
+
         # CLS token
         if cfg.MODEL.USE_CLS_TOKEN:
             self.cls_token = nn.Parameter(torch.zeros(1, 1, self.fusion_module.output_dim))
@@ -334,14 +340,14 @@ class Pointformer(nn.Module):
         if cfg.MODEL.MOTION_MODULE.USE_CROSS_MOTION_MODULE:
             if self.inter_module_type == "legacy_cross":
                 self.cross_motion_module = CrossMotionModule(
-                    out_feature_dim=self.embed_dim,
+                    out_feature_dim=self.motion_out_dim,
                     num_patches=self.num_patches,
                     in_fea_dim_crossmotion=self.cfg.POINT_INFO.POINT_DIM * self.cfg.POINT_INFO.NUM_POINTS_TO_SAMPLE,
                 )
             elif self.inter_module_type == "depth_relation":
                 self.cross_motion_module = DepthAwareInterMotionModule(
-                    out_feature_dim=self.embed_dim,
-                    node_feature_dim=self.embed_dim,
+                    out_feature_dim=self.motion_out_dim,
+                    node_feature_dim=self.motion_out_dim,
                     edge_hidden_dim=cfg.MODEL.MOTION_MODULE.INTER_HIDDEN_DIM,
                     edge_input_dim=12,
                     k_neighbors=cfg.MODEL.MOTION_MODULE.K_NEIGHBORS,
@@ -359,12 +365,12 @@ class Pointformer(nn.Module):
                     feat_dim = _get_hod_base_dim(cfg)
                 self.hod_motion_module = HODMotionModule(
                     in_feature_dim=feat_dim,
-                    out_feature_dim=self.embed_dim,
+                    out_feature_dim=self.motion_out_dim,
                     num_patches=self.num_patches,
                 )
             elif self.inner_module_type == "depth_state_tcn":
                 self.hod_motion_module = DepthAwareInnerMotionModule(
-                    out_feature_dim=self.embed_dim,
+                    out_feature_dim=self.motion_out_dim,
                     hidden_dim=cfg.MODEL.MOTION_MODULE.INNER_HIDDEN_DIM,
                     input_dim=13,
                     kernel_size=cfg.MODEL.MOTION_MODULE.INNER_KERNEL_SIZE,
@@ -965,6 +971,7 @@ class Pointformer(nn.Module):
         if torch.is_tensor(cross_motion_feat):
             cross_motion_feat = cross_motion_feat.to(model_device)
 
+        sampled_feat = self.semantic_proj(sampled_feat)
         sampled_feat = self.fusion_module(
             semantic_feat=sampled_feat,
             depth_feat=sampled_depth_feat if self.cfg.MODEL.USE_DEPTH else None,
