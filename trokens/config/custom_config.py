@@ -43,7 +43,7 @@ def add_custom_config(cfg):
     # "dual_only" (default), "traj_only", or "all"
     cfg.FEW_SHOT.TRAJ_TOPK.APPLY_TO = "dual_only"
     cfg.FEW_SHOT.TRAJ_REWEIGHT = CfgNode()
-    cfg.FEW_SHOT.TRAJ_REWEIGHT.ENABLE = False
+    cfg.FEW_SHOT.TRAJ_REWEIGHT.ENABLE = True
     # choose cls source for trajectory-similarity reweight:
     # - video: pointformer video cls token
     # - dino: DINOv2 video cls token
