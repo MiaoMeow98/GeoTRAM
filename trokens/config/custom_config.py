@@ -36,6 +36,11 @@ def add_custom_config(cfg):
     # - dual: frame_proto + TRAJ_SCORE_LAMBDA * traj_instance
     cfg.FEW_SHOT.CLASSIFIER_MODE = 'frame_proto'
     cfg.FEW_SHOT.TRAJ_SCORE_LAMBDA = 0.5
+    cfg.FEW_SHOT.TRAJ_TOPK = CfgNode()
+    cfg.FEW_SHOT.TRAJ_TOPK.ENABLE = False
+    cfg.FEW_SHOT.TRAJ_TOPK.RATIO = 1.0
+    # "dual_only" (default), "traj_only", or "all"
+    cfg.FEW_SHOT.TRAJ_TOPK.APPLY_TO = "dual_only"
     cfg.FEW_SHOT.TRAJ_REWEIGHT = CfgNode()
     cfg.FEW_SHOT.TRAJ_REWEIGHT.ENABLE = False
     # choose cls source for trajectory-similarity reweight:
