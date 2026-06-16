@@ -168,6 +168,49 @@ def _process_patch_tokens_traj_instance(
     return class_logits
 
 
+def _should_apply_traj_topk(cfg, mode):
+    traj_topk_cfg = cfg.FEW_SHOT.TRAJ_TOPK
+    if not traj_topk_cfg.ENABLE:
+        return False
+    apply_to = str(traj_topk_cfg.APPLY_TO).lower()
+    if apply_to == "all":
+        return mode in {"traj_instance", "class_cond_traj", "dual", "dual_class_cond"}
+    if apply_to == "traj_only":
+        return mode in {"traj_instance", "class_cond_traj"}
+    # default: only dual branches use top-k filtering.
+    return mode in {"dual", "dual_class_cond"}
+
+
+def _select_topk_traj_tokens(tokens, weights, ratio):
+    """Select top-k trajectory tokens along patch dimension using per-sample weights."""
+    if tokens is None or weights is None or tokens.ndim != 4 or weights.ndim != 2:
+        return tokens
+    num_patches = tokens.shape[2]
+    if num_patches <= 1:
+        return tokens
+    k = int(round(float(ratio) * num_patches))
+    k = max(1, min(num_patches, k))
+    if k >= num_patches:
+        return tokens
+    # scores: [B, P], indices: [B, K]
+    indices = torch.topk(weights, k=k, dim=1, largest=True, sorted=False).indices
+    gather_idx = indices.unsqueeze(1).unsqueeze(-1).expand(-1, tokens.shape[1], -1, tokens.shape[3])
+    return torch.gather(tokens, dim=2, index=gather_idx)
+
+
+def _maybe_filter_traj_tokens(cfg, mode, support_tokens, query_tokens, support_weights, query_weights):
+    """Apply optional top-k trajectory token filtering for trajectory branches."""
+    if not _should_apply_traj_topk(cfg, mode):
+        return support_tokens, query_tokens
+    ratio = float(cfg.FEW_SHOT.TRAJ_TOPK.RATIO)
+    ratio = max(0.0, min(1.0, ratio))
+    if ratio <= 0.0 or ratio >= 1.0:
+        return support_tokens, query_tokens
+    filtered_support = _select_topk_traj_tokens(support_tokens, support_weights, ratio)
+    filtered_query = _select_topk_traj_tokens(query_tokens, query_weights, ratio)
+    return filtered_support, filtered_query
+
+
 # pylint: disable=line-too-long
 def process_patch_tokens(cfg, patch_support_query_dict):
     """
@@ -181,19 +224,31 @@ def process_patch_tokens(cfg, patch_support_query_dict):
     query_tokens = patch_support_query_dict['query_preds']
 
     frame_logits = _process_patch_tokens_frame(cfg, support_proto, query_tokens)
+
     if mode == 'frame_proto':
         return frame_logits
 
     support_raw = patch_support_query_dict['support_raw_preds']
     support_raw_batch_labels = patch_support_query_dict['support_raw_batch_labels']
     class_order = patch_support_query_dict['support_batch_labels']
-    traj_logits = _process_patch_tokens_traj_instance(
+    support_raw_weights = patch_support_query_dict.get('support_raw_traj_weights', None)
+    query_weights = patch_support_query_dict.get('query_traj_weights', None)
+    support_for_traj, query_for_traj = _maybe_filter_traj_tokens(
         cfg,
+        mode,
         support_raw,
         query_tokens,
+        support_raw_weights,
+        query_weights,
+    )
+    traj_logits = _process_patch_tokens_traj_instance(
+        cfg,
+        support_for_traj,
+        query_for_traj,
         support_raw_batch_labels,
         class_order,
     )
+
     if mode == 'traj_instance':
         return traj_logits
     if mode == 'dual':
@@ -227,6 +282,12 @@ def support_query_split(preds, labels, metadata):
     support_labels_raw = labels[support_condition]
     support_preds_raw = preds[support_condition]
     support_batch_labels_raw = batch_labels[support_condition]
+    traj_similarity_weights = metadata.get('traj_similarity_weights', None)
+    support_traj_weights_raw = None
+    query_traj_weights = None
+    if torch.is_tensor(traj_similarity_weights):
+        support_traj_weights_raw = traj_similarity_weights[support_condition]
+        query_traj_weights = traj_similarity_weights[~support_condition]
 
     # average the support preds for each class
     support_to_take = []
@@ -258,7 +319,9 @@ def support_query_split(preds, labels, metadata):
         'support_raw_labels':support_labels_raw,
         'support_raw_batch_labels':support_batch_labels_raw,
         'support_raw_preds':support_preds_raw,
-        'query_preds':query_preds
+        'query_preds':query_preds,
+        'support_raw_traj_weights': support_traj_weights_raw,
+        'query_traj_weights': query_traj_weights,
     }
     return return_dict
 
@@ -268,6 +331,7 @@ def conv_fp16(inputs):
     """Convert to float 16
     """
     return np.float16(np.around(inputs, 4))
+
 
 
 def train_epoch(
