@@ -481,7 +481,7 @@ class Pointformer(nn.Module):
             pooled = F.normalize(pooled, p=2, dim=-1)
         return pooled
     
-    # ============================================================================================
+# ============================================================================================
     def get_dino_outputs(self, x, return_depth_layers=False, return_cls_token=False):
         """Run DINO once and optionally return intermediate layers for DPT."""
         self.dino.eval()
@@ -521,6 +521,7 @@ class Pointformer(nn.Module):
                 feat, cls_token_per_frame = dino_outputs[-1]
             cls_token = cls_token_per_frame.unsqueeze(1).to(dino_device) if return_depth_layers else None
             dino_video_cls = cls_token_per_frame.view(batch_size, num_frames, -1).mean(dim=1)
+
         else:
             hidden_states_for_dpt = None
             cls_token = None
@@ -934,7 +935,6 @@ class Pointformer(nn.Module):
                     metadata['pred_visibility']
                     )
             elif self.inter_module_type == "legacy_cross" and self.cfg.POINT_INFO.POINT_DIM == 3:
-                # Keep legacy_cross 3D behavior aligned with trokens-depth:
                 # use raw depth_features for z (without remapping to [-1, 1]).
                 depth_features_for_legacy = depth_features
                 if depth_features_for_legacy is None:

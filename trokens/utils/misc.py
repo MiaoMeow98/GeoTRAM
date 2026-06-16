@@ -50,13 +50,21 @@ def params_count(model, ignore_bn=False):
     else:
         total_count = 0
         trainable_count = 0
+        count_per_module = {}
         for m in model.modules():
+            module_count_total = 0
+            module_count_trainable = 0
+
             if not isinstance(m, nn.BatchNorm3d):
                 for p in m.parameters(recurse=False):
+                    module_count_total += p.numel()
                     total_count += p.numel()
                     if p.requires_grad:
                         trainable_count += p.numel()
-        return total_count, trainable_count
+                        module_count_trainable += p.numel()
+                    count_per_module[m] = (module_count_total, module_count_trainable)
+
+        return total_count, trainable_count, count_per_module
 
 
 def gpu_mem_usage():

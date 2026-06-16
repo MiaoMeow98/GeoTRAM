@@ -1,0 +1,16 @@
+1_2d_base_addition # trokens
+2_3d_interplane_no_depth_addition # trokens + 2d to 3d
+3_motion_feat_no_depth_addition # motion features 
+
+4_motion_feat_no_depth_addition 
+5_motion_feat_depth_addition 
+
+# use depth in all of these
+6_motion_feat_depth_concat
+7_motion_feat_depth_concat
+8_motion_feat_depth_self_attention
+9_motion_feat_depth_self_attention_fpe_ffn
+10_motion_feat_depth_self_attention_fpe_ffn_temporal_cross_attention
+11_motion_feat_depth_self_attention_fpe_ffn_temporal_cross_attention_concat
+12_motion_feat_depth_self_attention_fpe_ffn_spatial_and_temporal_cross_attention
+13_motion_feat_depth_self_attention_softmax_gated_fusion

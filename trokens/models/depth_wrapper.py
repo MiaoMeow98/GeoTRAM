@@ -16,7 +16,7 @@ from vda_repo.video_depth_anything.video_depth import (
 
 logger = logging.get_logger(__name__)
 
-class DepthWrapper:
+class DepthWrapper(nn.Module):
     """
     Wrapper for Video-Depth-Anything model.
     Handles initialization, configuration, and depth map generation for video frames.
@@ -40,6 +40,8 @@ class DepthWrapper:
     }
 
     def __init__(self, config_dict):
+        super().__init__()
+        
         self.model_name = config_dict.get("MODEL", "video_depth_anything")
         self.device = config_dict.get("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
         logger.info(f"Initializing DepthWrapper with model: {self.model_name} on device: {self.device}")

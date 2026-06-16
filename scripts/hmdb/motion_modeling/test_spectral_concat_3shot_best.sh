@@ -5,7 +5,7 @@
 #SBATCH --mem=60GB
 #SBATCH --time=20:00:00
 #SBATCH --constraint="a40|a100|l40|l40s|h200nvl|rtx6000pro"
-#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/hmdb_spectral_concat_3shot_test_best_%j.out
+#SBATCH --output=/home/s3758869/GeoTRAM/scripts/slurm_outputs/hmdb_spectral_concat_3shot_test_best_%j.out
 #SBATCH --partition=main,students,main-gpu,dmb
 
 set -euo pipefail
@@ -15,7 +15,7 @@ conda activate trokens
 
 nvidia-smi
 
-cd /home/s3758869/trokens-depth
+cd /home/s3758869/GeoTRAM
 
 export HTTP_PROXY=http://proxy.utwente.nl:3128
 export HTTPS_PROXY=http://proxy.utwente.nl:3128
@@ -30,7 +30,7 @@ export TROKENS_DISABLE_DEPTH_TQDM=1
 export PYTORCH_ALLOC_CONF=expandable_segments:True
 export TORCH_HOME=../models
 
-export CONFIG_TO_USE=configs/trokens/hmdb51/motion_features/hmdb_3d_motion_fts_concat_fusion.yaml
+export CONFIG_TO_USE=configs/GeoTRAM/hmdb51/motion_features/hmdb_3d_motion_fts_concat_fusion.yaml
 export EXP_NAME=3shot
 export K_SHOT=3
 export N_WAY=5
@@ -38,9 +38,9 @@ export NUM_GPUS=1
 export NUM_WORKERS=32
 export NUM_POINTS_TO_SAMPLE=256
 export POINT_INFO_NAME=cotracker3_spectral_fr_32_dinodptsample
-export TROKENS_PT_DATA=/home/s3644863/trokens-depth/data_links/hmdb51
+export TROKENS_PT_DATA=/home/s3644863/GeoTRAM/data_links/hmdb51
 export DATA_DIR=/home/s3644863/mml-data/HMDB51
-export TRAIN_OUTPUT_DIR=/home/s3758869/trokens-depth/results/$CONFIG_TO_USE/$EXP_NAME
+export TRAIN_OUTPUT_DIR=/home/s3758869/GeoTRAM/results/$CONFIG_TO_USE/$EXP_NAME
 export BEST_CHECKPOINT=$TRAIN_OUTPUT_DIR/checkpoints/checkpoint_best.pyth
 export OUTPUT_DIR=$TRAIN_OUTPUT_DIR/test_best_checkpoint
 export LOG_PERIOD=100

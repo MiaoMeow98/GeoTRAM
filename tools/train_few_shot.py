@@ -64,6 +64,8 @@ def count_parameters(model):
 
 
 def _process_patch_tokens_frame(cfg, support_tokens, query_tokens):
+# pylint: disable=line-too-long
+def process_patch_tokens(cfg, support_tokens, query_tokens):
     """
     Process the patch tokens for few shot learning.
     Ref: https://github.com/alibaba-mmai-research/MoLo/blob/f7f73b6dd8cba446b414b1c47652ab26033bc88e/models/base/few_shot.py#L2552
@@ -107,9 +109,7 @@ def _process_patch_tokens_frame(cfg, support_tokens, query_tokens):
     elif cfg.FEW_SHOT.DIST_NORM == 'max_sub':
         max_dist = dist_logits.max(dim=1, keepdim=True)[0]
         dist_logits = max_dist - dist_logits
-
     return - dist_logits
-
 
 def _process_patch_tokens_traj_instance(
     cfg,

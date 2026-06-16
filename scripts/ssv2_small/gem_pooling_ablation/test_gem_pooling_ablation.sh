@@ -24,7 +24,6 @@ export TEST_EXP_NAME=ssv2small_3d_motion_fts_sa_temporal_pe_temporal_gem_pooling
 
 export BEST_CHECKPOINT=SET_THIS
 
-# Configure HTTP proxy necessary for HPC internet connection
 export HTTP_PROXY=${HTTP_PROXY:-http://proxy.utwente.nl:3128}
 export HTTPS_PROXY=${HTTPS_PROXY:-http://proxy.utwente.nl:3128}
 export http_proxy=${http_proxy:-$HTTP_PROXY}

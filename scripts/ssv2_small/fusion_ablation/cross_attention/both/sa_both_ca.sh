@@ -4,7 +4,7 @@
 #SBATCH --cpus-per-task=16
 #SBATCH --time=40:00:00
 #SBATCH --mem=40GB
-#SBATCH --output=/home/s3758869/trokens-depth/scripts/slurm_outputs/ssv2small_self_attention_both_cross_attention_train_%j.out
+#SBATCH --output=/home/s3758869/GeoTRAM/scripts/slurm_outputs/ssv2small_self_attention_both_cross_attention_train_%j.out
 #SBATCH --partition=main,dmb,students,main-gpu
 
 set -euo pipefail
@@ -16,11 +16,11 @@ export http_proxy=http://proxy.utwente.nl:3128
 export https_proxy=http://proxy.utwente.nl:3128
 
 
-export CONFIG_TO_USE=configs/trokens/ssv2_small/fusion_ablation/self_cross_attention/self_cross_attention_both.yaml
+export CONFIG_TO_USE=configs/GeoTRAM/ssv2_small/fusion_ablation/self_cross_attention/self_cross_attention_both.yaml
 export DATASET=${DATASET:-Ssv2}
 export EXP_NAME=ssv2small_self_attention_both_cross_attention_5way_1shot
 
-exec bash /home/s3758869/trokens-depth/scripts/ssv2_small/train_trokens.sh
+exec bash /home/s3758869/GeoTRAM/scripts/ssv2_small/train_geotram.sh
 
 # Configure HTTP proxy necessary for HPC internet connection
 export HTTP_PROXY=http://proxy.utwente.nl:3128
@@ -36,8 +36,8 @@ export PYTORCH_ALLOC_CONF=expandable_segments:True
 # Path to store PyTorch models and weights
 export TORCH_HOME=../models
 
-export TROKENS_PT_DATA=/home/s3758869/trokens-depth/precompute_output/point_tracking
-export DATA_DIR=/home/s3544648/mml/trokens-depth/precompute_output/ssv2_small
+export TROKENS_PT_DATA=/home/s3758869/GeoTRAM/precompute_output/point_tracking
+export DATA_DIR=/home/s3544648/mml/GeoTRAM/precompute_output/ssv2_small
 
 export OUTPUT_DIR=./results/$CONFIG_TO_USE/$EXP_NAME
 mkdir -p $OUTPUT_DIR
