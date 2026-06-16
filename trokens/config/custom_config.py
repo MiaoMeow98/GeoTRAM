@@ -34,11 +34,11 @@ def add_custom_config(cfg):
     # - frame_proto: original prototype frame-token matching
     # - traj_instance: trajectory-native instance matching over support instances
     # - dual: frame_proto + TRAJ_SCORE_LAMBDA * traj_instance
-    cfg.FEW_SHOT.CLASSIFIER_MODE = 'frame_proto'
-    cfg.FEW_SHOT.TRAJ_SCORE_LAMBDA = 0.5
+    cfg.FEW_SHOT.CLASSIFIER_MODE = 'dual'
+    cfg.FEW_SHOT.TRAJ_SCORE_LAMBDA = 1.0
     cfg.FEW_SHOT.TRAJ_TOPK = CfgNode()
-    cfg.FEW_SHOT.TRAJ_TOPK.ENABLE = False
-    cfg.FEW_SHOT.TRAJ_TOPK.RATIO = 1.0
+    cfg.FEW_SHOT.TRAJ_TOPK.ENABLE = True
+    cfg.FEW_SHOT.TRAJ_TOPK.RATIO = 0.5
     # "dual_only" (default), "traj_only", or "all"
     cfg.FEW_SHOT.TRAJ_TOPK.APPLY_TO = "dual_only"
     cfg.FEW_SHOT.TRAJ_REWEIGHT = CfgNode()
