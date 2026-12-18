@@ -1,0 +1,55 @@
+# GeoTRAM environment
+# Python: 3.10.4
+# PyTorch: 2.1.1 + CUDA 12.1
+#
+# Recommended install:
+#   conda create -n geotram_env python=3.10.4
+#   conda activate geotram_env
+#   pip install -r requirements.txt
+
+# --- PyTorch (CUDA 12.1) ---
+--extra-index-url https://download.pytorch.org/whl/cu121
+torch==2.1.1
+torchvision==0.16.1
+torchaudio==2.1.1
+xformers==0.0.23
+
+# --- Core scientific stack ---
+numpy==1.24.0
+scipy==1.15.3
+pandas==2.3.3
+scikit-learn==1.7.2
+sympy==1.14.0
+einops==0.4.1
+easydict==1.13
+PyYAML==6.0.3
+simplejson==3.20.2
+
+# --- Vision / video ---
+opencv-python==4.11.0.86
+pillow==12.1.1
+matplotlib==3.10.8
+imageio==2.37.0
+imageio-ffmpeg==0.4.7
+decord==0.6.0
+av==17.0.0
+video-reader-rs==0.4.2
+OpenEXR==3.3.1
+
+# --- Model / training utilities ---
+transformers==4.46.3
+huggingface-hub==0.36.2
+safetensors==0.7.0
+fvcore==0.1.5.post20221221
+iopath==0.1.10
+yacs==0.1.8
+wandb==0.25.1
+tqdm==4.67.3
+psutil==7.2.2
+networkx==3.4.2
+filelock==3.25.2
+portalocker==3.2.0
+packaging==26.0
+typing_extensions==4.15.0
+termcolor==3.3.0
+tabulate==0.10.0

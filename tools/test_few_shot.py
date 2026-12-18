@@ -1,0 +1,437 @@
+"""Test a few shot classification model."""
+# pylint: disable=wrong-import-position,import-error,wrong-import-order
+import os
+import sys
+import pprint
+import torch
+import torch.nn.functional as F
+import wandb
+import numpy as np
+import pandas as pd
+from einops import rearrange
+import geotram.utils.checkpoint as cu
+import geotram.utils.distributed as du
+import geotram.utils.logging as logging
+import geotram.utils.metrics as metrics
+import geotram.utils.misc as misc
+from geotram.datasets import loader
+from geotram.utils.meters import ValMeter
+from geotram.models import build_model
+from fvcore.common.config import CfgNode
+
+def wandb_init_dict(cfg_node):
+    """Convert a config node to dictionary.
+    """
+    if not isinstance(cfg_node, CfgNode):
+        return cfg_node
+    else:
+        cfg_dict = dict(cfg_node)
+        for k, v in cfg_dict.items():
+            cfg_dict[k] = wandb_init_dict(v)
+        return cfg_dict
+
+
+def _process_patch_tokens_frame(cfg, support_tokens, query_tokens):
+    """
+    Process the patch tokens for few shot learning.
+    Ref: MoLo
+    """
+    support_tokens = F.relu(support_tokens)
+    query_tokens = F.relu(query_tokens)
+    num_supports = support_tokens.shape[0]
+    num_querries = query_tokens.shape[0]
+    if not cfg.MODEL.USE_EXTRA_ENCODER:
+        if cfg.FEW_SHOT.PATCH_TOKENS_AGG == 'temporal':
+            support_tokens = support_tokens.mean(dim=1)
+            query_tokens = query_tokens.mean(dim=1)
+        elif cfg.FEW_SHOT.PATCH_TOKENS_AGG == 'spatial':
+            support_tokens = support_tokens.mean(dim=2)
+            query_tokens = query_tokens.mean(dim=2)
+        elif cfg.FEW_SHOT.PATCH_TOKENS_AGG == 'no_agg':
+            support_tokens = rearrange(support_tokens, 'b t p e -> b (t p) e')
+            query_tokens = rearrange(query_tokens, 'b t p e -> b (t p) e')
+        else:
+            raise NotImplementedError(
+                f"Aggregation method {cfg.FEW_SHOT.PATCH_TOKENS_AGG} not implemented")
+
+    support_tokens = rearrange(support_tokens, 'b p e -> (b p) e')
+    query_tokens = rearrange(query_tokens, 'b p e -> (b p) e')
+    sim_matrix = cos_sim(query_tokens, support_tokens)
+    dist_matrix = 1 - sim_matrix
+
+    dist_rearranged = rearrange(dist_matrix, '(q qt) (s st) -> q s qt st',
+                                q=num_querries, s=num_supports)
+    # Taking the minimum distance for each query token
+    dist_logits = dist_rearranged.min(3)[0].sum(2) + dist_rearranged.min(2)[0].sum(2)
+    if cfg.FEW_SHOT.DIST_NORM == 'max_div':
+        max_dist = dist_logits.max(dim=1, keepdim=True)[0]
+        dist_logits = dist_logits / max_dist
+    elif cfg.FEW_SHOT.DIST_NORM == 'max_sub':
+        max_dist = dist_logits.max(dim=1, keepdim=True)[0]
+        dist_logits = max_dist - dist_logits
+    return - dist_logits
+
+
+def _process_patch_tokens_traj_instance(
+    cfg,
+    support_tokens,
+    query_tokens,
+    support_batch_labels,
+    class_order,
+):
+    """Trajectory-native few-shot matching over support instances (not averaged to class prototypes)."""
+    support_tokens = F.relu(support_tokens)
+    query_tokens = F.relu(query_tokens)
+
+    if support_tokens.ndim != 4 or query_tokens.ndim != 4:
+        raise ValueError(
+            "Trajectory classifier requires 4D patch tokens [B, T, P, C]."
+        )
+
+    support_tokens = F.normalize(support_tokens, dim=-1)
+    query_tokens = F.normalize(query_tokens, dim=-1)
+
+    sim = torch.einsum('qtpc,stkc->qtspk', query_tokens, support_tokens).mean(dim=1)
+    q2s = sim.max(dim=3)[0].mean(dim=2)  # [Q, S]
+    s2q = sim.max(dim=2)[0].mean(dim=2)  # [Q, S]
+    inst_scores = 0.5 * (q2s + s2q)
+
+    class_logits = []
+    for class_id in class_order:
+        class_mask = support_batch_labels == class_id
+        if class_mask.any():
+            class_logits.append(inst_scores[:, class_mask].mean(dim=1))
+        else:
+            class_logits.append(torch.full_like(inst_scores[:, 0], -1e4))
+    class_logits = torch.stack(class_logits, dim=1)
+
+    if cfg.FEW_SHOT.DIST_NORM == 'max_div':
+        max_score = class_logits.max(dim=1, keepdim=True)[0]
+        class_logits = class_logits / (max_score + 1e-6)
+    elif cfg.FEW_SHOT.DIST_NORM == 'max_sub':
+        max_score = class_logits.max(dim=1, keepdim=True)[0]
+        class_logits = class_logits - max_score
+    return class_logits
+
+def _should_apply_traj_topk(cfg, mode):
+    traj_topk_cfg = cfg.FEW_SHOT.TRAJ_TOPK
+    if not traj_topk_cfg.ENABLE:
+        return False
+    apply_to = str(traj_topk_cfg.APPLY_TO).lower()
+    if apply_to == "all":
+        return mode in {"traj_instance", "class_cond_traj", "dual", "dual_class_cond"}
+    if apply_to == "traj_only":
+        return mode in {"traj_instance", "class_cond_traj"}
+    return mode in {"dual", "dual_class_cond"}
+
+
+def _select_topk_traj_tokens(tokens, weights, ratio):
+    if tokens is None or weights is None or tokens.ndim != 4 or weights.ndim != 2:
+        return tokens
+    num_patches = tokens.shape[2]
+    if num_patches <= 1:
+        return tokens
+    k = int(round(float(ratio) * num_patches))
+    k = max(1, min(num_patches, k))
+    if k >= num_patches:
+        return tokens
+    indices = torch.topk(weights, k=k, dim=1, largest=True, sorted=False).indices
+    gather_idx = indices.unsqueeze(1).unsqueeze(-1).expand(-1, tokens.shape[1], -1, tokens.shape[3])
+    return torch.gather(tokens, dim=2, index=gather_idx)
+
+
+def _maybe_filter_traj_tokens(cfg, mode, support_tokens, query_tokens, support_weights, query_weights):
+    if not _should_apply_traj_topk(cfg, mode):
+        return support_tokens, query_tokens
+    ratio = float(cfg.FEW_SHOT.TRAJ_TOPK.RATIO)
+    ratio = max(0.0, min(1.0, ratio))
+    if ratio <= 0.0 or ratio >= 1.0:
+        return support_tokens, query_tokens
+    filtered_support = _select_topk_traj_tokens(support_tokens, support_weights, ratio)
+    filtered_query = _select_topk_traj_tokens(query_tokens, query_weights, ratio)
+    return filtered_support, filtered_query
+
+
+def process_patch_tokens(cfg, patch_support_query_dict):
+    """Few-shot classifier wrapper with frame/traj/dual modes."""
+    mode = cfg.FEW_SHOT.CLASSIFIER_MODE
+    support_proto = patch_support_query_dict['support_preds']
+    query_tokens = patch_support_query_dict['query_preds']
+    frame_logits = _process_patch_tokens_frame(cfg, support_proto, query_tokens)
+    if mode == 'frame_proto':
+        return frame_logits
+
+    support_raw = patch_support_query_dict['support_raw_preds']
+    support_raw_weights = patch_support_query_dict.get('support_raw_traj_weights', None)
+    query_weights = patch_support_query_dict.get('query_traj_weights', None)
+    support_for_traj, query_for_traj = _maybe_filter_traj_tokens(
+        cfg,
+        mode,
+        support_raw,
+        query_tokens,
+        support_raw_weights,
+        query_weights,
+    )
+    traj_logits = _process_patch_tokens_traj_instance(
+        cfg,
+        support_for_traj,
+        query_for_traj,
+        patch_support_query_dict['support_raw_batch_labels'],
+        patch_support_query_dict['support_batch_labels'],
+    )
+
+    if mode == 'traj_instance':
+        return traj_logits
+    if mode == 'dual':
+        return frame_logits + cfg.FEW_SHOT.TRAJ_SCORE_LAMBDA * traj_logits
+    raise NotImplementedError(f"Unsupported FEW_SHOT.CLASSIFIER_MODE={mode}")
+
+
+def cos_sim(x, y, epsilon=0.01):
+    """
+    Calculates the cosine similarity between the last dimension of two tensors.
+    """
+    numerator = torch.matmul(x, y.transpose(-1,-2))
+    xnorm = torch.norm(x, dim=-1).unsqueeze(-1)
+    ynorm = torch.norm(y, dim=-1).unsqueeze(-1)
+    denominator = torch.matmul(xnorm, ynorm.transpose(-1,-2)) + epsilon
+    dists = torch.div(numerator, denominator)
+    return dists
+
+
+def support_query_split(preds, labels, metadata):
+    """
+    Split the preds and labels into support and query.
+    """
+    device = preds.device
+    sample_info = np.array(metadata['sample_type'])
+    batch_labels = metadata['batch_label']
+    support_condition = sample_info=='support'
+    support_labels_raw = labels[support_condition]
+    support_preds_raw = preds[support_condition]
+    support_batch_labels_raw = batch_labels[support_condition]
+    traj_similarity_weights = metadata.get('traj_similarity_weights', None)
+    support_traj_weights_raw = None
+    query_traj_weights = None
+    if torch.is_tensor(traj_similarity_weights):
+        support_traj_weights_raw = traj_similarity_weights[support_condition]
+        query_traj_weights = traj_similarity_weights[~support_condition]
+
+    support_to_take = []
+    support_main_label_to_take = []
+    support_batch_label_to_take = []
+    for label in np.unique(support_batch_labels_raw.cpu().numpy()):
+        label_condition = support_batch_labels_raw==label
+        label_mean_support = support_preds_raw[label_condition].mean(dim=0,
+                                                                keepdims=True)
+        support_main_label = support_labels_raw[label_condition][0]
+        support_main_label_to_take.append(support_main_label)
+        support_batch_label_to_take.append(label)
+        support_to_take.append(label_mean_support)
+    support_labels = torch.tensor(support_main_label_to_take, device=device)
+    support_batch_labels = torch.tensor(support_batch_label_to_take, device=device)
+    support_preds = torch.cat(support_to_take, dim=0)
+
+
+    query_labels = labels[~support_condition]
+    query_preds = preds[~support_condition]
+    query_batch_labels = batch_labels[~support_condition]
+    return_dict = {
+        'query_labels':query_labels,
+        'query_batch_labels':query_batch_labels,
+        'support_labels':support_labels,
+        'support_batch_labels':support_batch_labels,
+        'support_preds':support_preds,
+        'support_raw_labels':support_labels_raw,
+        'support_raw_batch_labels':support_batch_labels_raw,
+        'support_raw_preds':support_preds_raw,
+        'query_preds':query_preds,
+        'support_raw_traj_weights': support_traj_weights_raw,
+        'query_traj_weights': query_traj_weights,
+    }
+    return return_dict
+
+logger = logging.get_logger(__name__)
+
+
+def conv_fp16(var):
+    """Convert to float16.
+    """
+    return np.float16(np.around(var, 4))
+
+
+@torch.no_grad()
+def test_epoch(val_loader, model, val_meter, cur_epoch, cfg):
+    """
+    Evaluate the model on the val set.
+    Args:
+        val_loader (loader): data loader to provide validation data.
+        model (model): model to evaluate the performance.
+        val_meter (ValMeter): meter instance to record and calculate the metrics.
+        cur_epoch (int): number of the current epoch of training.
+        cfg (CfgNode): configs. Details can be found in
+            geotram/config/defaults.py
+        writer (TensorboardWriter, optional): TensorboardWriter object
+            to writer Tensorboard log.
+    """
+
+    # Evaluation mode enabled. The running stats would not be updated.
+    model.eval()
+    val_meter.iter_tic()
+    epoch_top_1_acc_few_shot = []
+    epoch_q2s_loss = []
+    num_test_classes = len(val_loader.batch_sampler.class_ids)
+    if cfg.TRAIN.DATASET == 'FINEGYM':
+        num_test_classes = 100
+    confusion_matrix = np.zeros((num_test_classes, num_test_classes))
+    all_df = []
+
+    for cur_iter, (inputs, labels, _, meta) in enumerate(val_loader):
+        if cur_iter > len(val_loader):
+            break
+        if cfg.NUM_GPUS:
+            # Transferthe data to the current GPU device.
+            inputs, labels, meta = misc.iter_to_cuda([inputs, labels, meta])
+
+        val_meter.data_toc()
+        input_dict = {'video':inputs, 'metadata':meta}
+        # for few shot, patch tokens are also returning
+        preds, patch_tokens = model(input_dict)
+
+        patch_support_query_dict = support_query_split(patch_tokens, labels, meta)
+        patch_q2s_logits = process_patch_tokens(cfg, patch_support_query_dict)
+        q2s_labels = patch_support_query_dict['query_batch_labels']
+        q2s_loss = F.cross_entropy(patch_q2s_logits, q2s_labels)
+
+        # Explicitly declare reduction to mean.
+        few_shotk_correct = metrics.topks_correct(patch_q2s_logits,
+                                                    q2s_labels, (1, 5))
+        few_shot_top1_acc, _ = [
+            (x / patch_q2s_logits.size(0)) * 100.0 for x in few_shotk_correct
+        ]
+        cfg['wandb'].log({
+            'iteration': cur_iter,
+            'iter_top_1_acc': few_shot_top1_acc.item(),
+        })
+
+        if cfg.NUM_GPUS > 1:
+            few_shot_top1_acc, q2s_loss = du.all_reduce([few_shot_top1_acc, q2s_loss])
+            q2s_loss = du.all_reduce([q2s_loss])[0]
+
+        # Copy the errors from GPU to CPU (sync point).
+        few_shot_top1_acc = few_shot_top1_acc.item()
+        q2s_loss = q2s_loss.item()
+        epoch_q2s_loss.append(q2s_loss)
+        epoch_top_1_acc_few_shot.append(few_shot_top1_acc)
+
+        support_labels = patch_support_query_dict['support_labels']
+        query_labels = patch_support_query_dict['query_labels']
+        # pylint: disable=unbalanced-tuple-unpacking
+        if cfg.NUM_GPUS > 1:
+            patch_q2s_logits, support_labels, query_labels = du.all_gather(
+                [patch_q2s_logits, support_labels, query_labels]
+            )
+        patch_q2s_logits = patch_q2s_logits.cpu().numpy()
+        support_labels = support_labels.cpu().numpy()
+        query_labels = query_labels.cpu().numpy()
+        pred_query_batch_labels = patch_q2s_logits.argmax(axis=1)
+        pred_query_labels = support_labels[pred_query_batch_labels]
+        confusion_matrix[query_labels, pred_query_labels] += 1
+        batch_df = pd.DataFrame({'y_true':query_labels, 'y_preds':pred_query_labels})
+        all_df.append(batch_df)
+
+        val_meter.iter_toc()
+        # Update and log stats.
+        val_meter.update_stats(
+            q2s_loss,
+            few_shot_top1_acc,
+            inputs[0].size(0)
+            * max(
+                cfg.NUM_GPUS, 1
+            ), 
+        )
+
+
+        val_meter.update_predictions(preds, labels)
+        val_meter.log_iter_stats(cur_epoch, cur_iter)
+        val_meter.iter_tic()
+
+    # Log epoch stats.
+    val_meter.log_epoch_stats(cur_epoch)
+    log_dict = {
+        'test_q2s_loss': np.mean(epoch_q2s_loss),
+        'test_top1_acc_few_shot': np.mean(epoch_top_1_acc_few_shot),
+        'epoch': cur_epoch}
+    if cfg['wandb']:
+        cfg['wandb'].log(log_dict)
+    all_df = pd.concat(all_df)
+    all_df.to_csv(os.path.join(cfg.OUTPUT_DIR,cfg['csv_dump_name']))
+
+    val_meter.reset()
+
+
+def test_few_shot(cfg, args, wandb_run=None):
+    """
+    Train a video model for many epochs on train set and evaluate it on val set.
+    Args:
+        cfg (CfgNode): configs. Details can be found in
+            geotram/config/defaults.py
+    """
+    # Set up environment.
+    if not args.new_dist_init:
+        du.init_distributed_training(cfg)
+    # Set random seed from configs.
+    np.random.seed(cfg.RNG_SEED)
+    torch.manual_seed(cfg.RNG_SEED)
+    torch.cuda.manual_seed_all(cfg.RNG_SEED)
+    torch.backends.cudnn.deterministic = True
+
+    # Setup logging format.
+    logging.setup_logging(cfg.OUTPUT_DIR)
+
+    if wandb_run is not None:
+        wandb_instance = wandb_run
+        wandb_instance.define_metric("test*", step_metric="epoch")
+        wandb_instance.define_metric("test_top1_acc_few_shot", summary="max")
+    else:
+        if du.get_rank() == 0:
+            wandb_config_dict = wandb_init_dict(cfg)
+            wandb_instance = wandb.init(project=cfg.WANDB.PROJECT,config=wandb_config_dict,
+                                        entity=cfg.WANDB.ENTITY)
+            wandb_instance.define_metric("epoch")
+            wandb_instance.define_metric("iteration")
+
+            wandb_instance.define_metric("iter*", step_metric="iteration")
+
+            wandb_instance.define_metric("train*", step_metric="epoch")
+            wandb_instance.define_metric("val*", step_metric="epoch")
+            wandb_instance.define_metric("test*", step_metric="epoch")
+
+            wandb_instance.define_metric("train_loss", summary="min")
+            wandb_instance.define_metric("val_loss", summary="min")
+            wandb_instance.define_metric("test_loss", summary="min")
+            wandb_instance.define_metric("val_top5_acc", summary="max")
+            wandb_instance.define_metric("val_top1_acc", summary="max")
+            wandb_instance.define_metric("test_top1_acc_few_shot", summary="max")
+        else:
+            wandb_instance = None
+    cfg['wandb'] = wandb_instance
+    cfg['csv_dump_name'] = 'confusion_matrix.csv'
+
+    # Init multigrid.
+    logger.info("Test with config:")
+    logger.info(pprint.pformat(cfg))
+
+    # Build the video model and print model statistics.
+    model = build_model(cfg)
+    cur_epoch = cu.load_test_checkpoint(cfg, model)
+    val_loader = loader.construct_loader(cfg, "test") # MOLO uses test set for validation
+    val_meter = ValMeter(len(val_loader), cfg)
+
+    test_epoch(val_loader, model, val_meter, cur_epoch, cfg)
+    # Close wandb logging
+    if wandb_instance is not None:
+        wandb_instance.finish()
+
+    # Exit
+    sys.exit()

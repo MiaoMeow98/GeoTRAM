@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Experiment outputs / caches
+results/
+wandb/
+outputs/
+runs/
+*.log
+*.out
+
+# Model / data artifacts
+*.pth
+*.pt
+*.ckpt
+*.pkl
+*.npy
+*.npz
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+
+# Local env overrides
+.env
+.env.*

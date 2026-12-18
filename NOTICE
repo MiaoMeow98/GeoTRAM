@@ -1,0 +1,53 @@
+GeoTRAM includes or adapts code from the third-party projects listed below.
+Each component remains under its original license; the MIT License in
+LICENSE covers only the original GeoTRAM code.
+
+PySlowFast
+  https://github.com/facebookresearch/SlowFast
+  Copyright (c) Facebook, Inc. and its affiliates.
+  License: Apache-2.0 (licenses/Apache-2.0.txt)
+  Used in: the training framework (e.g. files under geotram/utils/ that carry
+  a Facebook copyright header).
+
+PyTorch Image Models (timm)
+  https://github.com/huggingface/pytorch-image-models
+  Copyright (c) Ross Wightman
+  License: Apache-2.0 (licenses/Apache-2.0.txt)
+  Used in: geotram/datasets/mixup.py, geotram/datasets/autoaugment.py
+
+TATs and Trokens
+  https://github.com/pulkitkumar95/tats
+  https://github.com/pulkitkumar95/trokens
+  No license is published by the authors. Portions derived from these
+  projects are not relicensed under the GeoTRAM MIT License.
+  Used in: the few-shot training and evaluation pipeline.
+
+Video-Depth-Anything
+  https://github.com/DepthAnything/Video-Depth-Anything
+  Copyright (2025) Bytedance Ltd. and/or its affiliates
+  License: Apache-2.0 (Opt__VideoDepthAnything_repo/LICENSE)
+  Used in: Opt__VideoDepthAnything_repo/
+  This directory also contains code from DINOv2 (Meta Platforms, Inc.,
+  Apache-2.0) and AnimateDiff (Apache-2.0).
+  Note: the Video-Depth-Anything-Base/Large checkpoints downloaded by
+  Opt__VideoDepthAnything_repo/get_weights.sh are released by their authors
+  under CC-BY-NC-4.0; only the Small checkpoint is Apache-2.0.
+
+OadTR
+  https://github.com/wangxiang1230/OadTR
+  Copyright (c) 2021 wangxiang1230
+  License: MIT (licenses/MIT-OadTR.txt)
+  Used in: geotram/models/fusion/attention.py,
+           geotram/models/fusion/positional_encoding.py
+
+LAVIS
+  https://github.com/salesforce/LAVIS
+  Copyright (c) 2022 Salesforce, Inc.
+  License: BSD-3-Clause (licenses/BSD-3-Clause.txt)
+  Used in: tools/dist_utils.py
+
+Token Merging (ToMe)
+  https://github.com/facebookresearch/ToMe
+  Copyright (c) Meta Platforms, Inc. and affiliates.
+  License: CC-BY-NC-4.0 (licenses/CC-BY-NC-4.0.txt)
+  Used in: bipartite_soft_matching() in point_tracking/clustering.py
