@@ -10,6 +10,7 @@ Jiapan Guo <sup>1</sup>, Estefanía Talavera <sup>2</sup>
 
 [![arXiv](https://img.shields.io/badge/arXiv-2610.38482-b31b1b)](https://arxiv.org/abs/2610.38482)
 [![Paper PDF](https://img.shields.io/badge/Paper-PDF-blue)](https://arxiv.org/pdf/2610.38482)
+[![Project Page](https://img.shields.io/badge/Project-Page-green)](https://miaomeow98.github.io/GeoTRAM-project-page/)
 
 </div>
 
